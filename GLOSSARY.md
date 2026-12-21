@@ -22,3 +22,11 @@ and does not change the schedule.
 **Maintenance bypass**:
 A physical, professionally approved operating function that is separate from
 the **weekly schedule** and a **manual override**.
+
+**Relay command**:
+The **recirculation pump** switching request issued by the control authority.
+A relay command is not confirmation that the pump is operating.
+
+**Pump-operation confirmation**:
+Independent evidence that the **recirculation pump** is operating. It is
+not established by a relay command alone.
