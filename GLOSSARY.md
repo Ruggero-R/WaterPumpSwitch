@@ -13,3 +13,8 @@ The set of scheduled periods assigned to weekdays and used to determine when the
 
 **Overnight period**:
 A scheduled period that ends on a later weekday than its start.
+
+**Manual override**:
+A temporary, owner-selected request for the **recirculation pump** to be on or
+off, regardless of the **weekly schedule**. It has an owner-selected duration
+and does not change the schedule.
