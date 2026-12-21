@@ -1,0 +1,75 @@
+# Hardware and electrical architecture
+
+This is a planning reference, not an installation specification. The
+electrician's proposal below is based on information supplied by the owner;
+the record does not establish which on-site inspections or measurements were
+performed. Installation, final component selection and verification remain
+the responsibility of qualified professionals.
+
+## Purpose and status
+
+The project aims to control the domestic hot-water recirculation pump using
+an Arduino Opta WiFi near the pump and a GIGA R1 WiFi with Display Shield
+in the house, without depending on the home router. The final distribution of
+control, schedule and timekeeping has not been decided.
+
+On 19 December 2026, an Opta access point and GIGA station exchanged
+simulated commands on a bench without a router. Intermittent communication
+failures occurred, and a later short test is not proof of a fix. No pump or
+relay was controlled. Range, long-term reliability, recovery and security
+remain unverified.
+
+## Equipment and sources
+
+| Equipment | Available information | Status |
+| --- | --- | --- |
+| Pump | DAB VS 16/150 EVO, code 60182216H; label: 230 V~, 50 Hz, P1 41 W, I 0.19 A, 1.5 µF, IP44, TF 110, S1, Class F. | Transcribed from the pump label. The [DAB VS page](https://www.dabpumps.com/en_en/products/catalog/va/vs#Download) identifies the family as domestic-hot-water circulators. |
+| Pump technical sheet | [DAB's sheet](https://www.dabpumps.com/content/dam/dabpumps-dam/products/dab/eng_master/circulators/vs/documentation/mkt-documentation/technical-sheet/vs_dab_technical_sheet_eng_50250007.pdf) lists VS 16/150 **M** at 230 V, 50 Hz, 41 W, 0.19 A and 1.5 µF. | The values match the label, but equivalence of the M and EVO variants has not been established. |
+| Controller | Opta WiFi AFX00002; four normally-open relay outputs; 12–24 V DC supply. | [Opta datasheet](https://docs.arduino.cc/resources/datasheets/AFX00001-AFX00002-AFX00003-datasheet.pdf). |
+| Power supply | Finder 78.12.1.230.2482, reported as 24 V DC, 0.5 A output. | Proposed; model, rating, protection and installation still require confirmation. |
+| Pump-circuit protection | Hager MJN 506A, reported as C6, 6 A and bipolar; the electrician refers to the existing pump switch as bipolar. | Reported, not independently verified here; confirm exact device, poles, condition and circuit. |
+| Upstream protection | AVE 53222Nx16, reported as C16, 30 mA. | Reported in the supplied architecture; identity, role and adequacy require confirmation. |
+| Enclosure | The supplied architecture reports three free modules and proposes an additional enclosure for the Opta and power supply. | Site dimensions, clearances and enclosure suitability require confirmation. |
+
+## Electrician's proposed approach
+
+In the owner's account, the electrician proposed using an Opta relay to
+switch the pump's 230 V circuit directly, with the Opta supplied by the
+Finder power supply. The electrician stated that the existing 6 A pump
+breaker protects the proposed arrangement; an additional DIN fuse or
+breaker for the power supply was presented as optional. They also suggested
+an optional manual switch to operate the pump if the Arduino has a problem.
+The supplied sketch shows a proposed manual bypass of the Opta relay.
+
+This records professional advice on the proposed arrangement, not a
+completed installation or a blanket approval of the supplied terminal-by-
+terminal diagram. The account does not document measurements of motor
+starting current, a motor-specific relay suitability check, or the detailed
+design of the bypass and protection. These remain to be confirmed with the
+electrician for the actual installation. The nameplate's 0.19 A running
+current alone does not establish relay suitability for motor starting and
+the expected switching duty.
+
+The Opta datasheet lists 10 A at 250 VAC and separate AC1/AC15 load ratings;
+these figures alone do not prove compatibility with this pump's motor load.
+It states that the relay outputs need external short-circuit protection.
+The [DAB instruction manual](https://www.dabpumps.com/content/dam/dabpumps-dam/products/dab/eng_master/circulators/vs/documentation/r-d-documentation/instruction-manual/vs_dab_instruction_manual_printed_version_multi_60178539.pdf)
+requires installation, electrical connection and commissioning by
+specialised personnel and specifies a two-pole mains switch with at least
+3 mm contact opening. The electrician must determine how these requirements
+apply on site. An automatic relay or manual bypass is not, by itself,
+established as protective isolation.
+
+## Open decisions and verification
+
+Use the [electrician's checklist](electrician-checklist.md) to document the
+site assessment, motor switching and protection, manual operation, enclosure,
+failure behavior, and final inspection. A heating professional must also
+confirm operating restrictions and hot-water system requirements.
+
+A normally-open relay opens when its coil is de-energized **if the contacts
+operate correctly**. It does not ensure the pump is off during every
+software hang, output fault, welded-contact fault or manual bypass. The
+permissible behavior for power loss, restart, invalid time and wireless
+loss remains undecided. A command or relay indication is not proof of actual
+pump operation or water flow.
