@@ -10,14 +10,41 @@ the responsibility of qualified professionals.
 
 The project aims to control the domestic hot-water recirculation pump using
 an Arduino Opta WiFi near the pump and a GIGA R1 WiFi with Display Shield
-in the house, without depending on the home router. The final distribution of
-control, schedule and timekeeping has not been decided.
+in the house, without depending on the home router. The Opta owns the
+schedule, overrides, control clock and relay command; the GIGA is the house
+interface. This distribution is recorded in
+[ADR-0002](adr/0002-local-control-ownership.md).
 
 On 19 December 2026, an Opta access point and GIGA station exchanged
 simulated commands on a bench without a router. Intermittent communication
 failures occurred, and a later short test is not proof of a fix. No pump or
 relay was controlled. Range, long-term reliability, recovery and security
 remain unverified.
+
+## Local control and communication
+
+The Opta retains the latest accepted weekly schedule across power loss,
+evaluates it and manages active manual overrides. While the schedule and
+time are valid, normal scheduling continues when the GIGA is unavailable.
+The GIGA submits owner requests; a schedule edit is shown as applied only
+after the Opta validates, stores and applies it. A relay command is not
+confirmation that the pump is operating.
+
+The Opta is the time authority. The owner can set or correct its date and
+time through the GIGA. One local time zone is configured for the
+installation. Automatic daylight-saving adjustment is the goal if a
+compatible library can be integrated without substantial additional effort;
+otherwise the decision will be revisited. Time-zone rule changes may require
+a software update. RTC retention, clock accuracy and recovery from invalid
+time remain to be verified and specified.
+
+The provisional connection uses the Opta as a Wi-Fi access point and TCP
+server, and the GIGA as a station and client. It must not depend on the home
+router or cloud. Any client with the Wi-Fi password may send control
+requests; there is no separate device-specific authentication requirement.
+The wireless configuration and secure handling of the password remain to be
+verified. Arduino Mbed is the prototype baseline, not a permanent core
+selection.
 
 ## Weekly schedule semantics
 
@@ -34,8 +61,7 @@ schedule. An explicit copy action replaces the complete period sets of
 selected weekdays. Period activity follows local wall-clock membership across
 clock changes: skipped times do not trigger catch-up, and repeated times are
 evaluated as local times, not by elapsed duration. These semantics are
-recorded in [ADR-0001](adr/0001-weekly-schedule-semantics.md); the devices
-responsible for scheduling and timekeeping remain undecided.
+recorded in [ADR-0001](adr/0001-weekly-schedule-semantics.md).
 
 ## Equipment and sources
 
