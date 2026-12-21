@@ -4,3 +4,12 @@
 
 **Recirculation pump**:
 A pump that circulates domestic hot water through the house's water system to make hot water reach taps sooner.
+
+**Scheduled period**:
+A time interval in a weekly schedule during which the schedule requests the recirculation pump to be on.
+
+**Weekly schedule**:
+The set of scheduled periods assigned to weekdays and used to determine when the recirculation pump is requested to be on.
+
+**Overnight period**:
+A scheduled period that ends on a later weekday than its start.

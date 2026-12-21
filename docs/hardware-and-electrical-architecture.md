@@ -19,6 +19,24 @@ failures occurred, and a later short test is not proof of a fix. No pump or
 relay was controlled. Range, long-term reliability, recovery and security
 remain unverified.
 
+## Weekly schedule semantics
+
+The weekly schedule is a repeating set of weekday-anchored periods. Each
+period has an explicit local start and end on the same or immediately
+following weekday; start is inclusive and end is exclusive, and equal
+start/end times are invalid. Multiple periods per day are supported.
+Identical periods are deduplicated, and overlapping periods are interpreted
+as a union, producing one continuous on-request, including across the
+Sunday-to-Monday week boundary.
+
+An edit affects only the selected weekday and immediately re-evaluates the
+schedule. An explicit copy action replaces the complete period sets of
+selected weekdays. Period activity follows local wall-clock membership across
+clock changes: skipped times do not trigger catch-up, and repeated times are
+evaluated as local times, not by elapsed duration. These semantics are
+recorded in [ADR-0001](adr/0001-weekly-schedule-semantics.md); the devices
+responsible for scheduling and timekeeping remain undecided.
+
 ## Equipment and sources
 
 | Equipment | Available information | Status |
@@ -70,6 +88,6 @@ confirm operating restrictions and hot-water system requirements.
 A normally-open relay opens when its coil is de-energized **if the contacts
 operate correctly**. It does not ensure the pump is off during every
 software hang, output fault, welded-contact fault or manual bypass. The
-permissible behavior for power loss, restart, invalid time and wireless
-loss remains undecided. A command or relay indication is not proof of actual
-pump operation or water flow.
+permissible behavior for power loss, restart, missing or invalid time and
+wireless loss remains undecided. A command or relay indication is not proof
+of actual pump operation or water flow.
