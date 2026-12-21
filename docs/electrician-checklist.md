@@ -85,3 +85,27 @@ the boiler or existing controls.
 - Manual control, isolation and failure-state requirements:
 - Heating-system restrictions:
 - Outstanding checks, tests and required documentation:
+
+### Owner's 21 December 2026 report
+
+The following is an owner-documented account of the electrician's proposal,
+not a professional inspection or commissioning record:
+
+- The existing 6 A pump breaker is reported to protect the complete
+  proposed pump and power-supply arrangement.
+- Separate protection for the Finder power supply was described as optional:
+  a DIN-rail fuse or additional breaker could be added.
+- A manual switch at the Opta output was proposed for manual pump operation
+  when Arduino control is unavailable.
+- The phase side of the two-pole pump isolator was described as needing to
+  supply both the Opta relay input and the Finder 230 V input. The neutral
+  side was described as remaining connected to the pump and supplying the
+  Finder neutral input.
+- The pump isolator was described as two-pole, with the phase and neutral
+  conductor positions and terminal identities to be verified on site.
+
+Remaining safety-critical verification: confirm the actual circuit and
+protective devices, conductor and terminal identities, motor-specific relay
+or switching-device suitability, isolation and earth, enclosure and
+power-supply protection, bypass behavior, commissioning, and all applicable
+professional requirements.

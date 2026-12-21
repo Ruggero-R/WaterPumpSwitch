@@ -59,6 +59,20 @@ breaker for the power supply was presented as optional. They also suggested
 an optional manual switch to operate the pump if the Arduino has a problem.
 The supplied sketch shows a proposed manual bypass of the Opta relay.
 
+On 21 December 2026, the owner documented the electrician's proposal in
+written form. According to that account, the phase from the left side of
+the existing two-pole pump isolator would be disconnected and rerouted to
+both the Opta relay input and the Finder 230 V supply input. The right-side
+neutral conductor would remain the pump neutral and also feed the Finder
+neutral input. The pump would remain on the same 6 A protected circuit.
+The account proposes an optional manual switch at the Opta output to bypass
+the relay for manual operation.
+
+This was not an on-site inspection report and did not establish that the
+proposed arrangement was installed or commissioned. The owner-provided
+sketches and account remain to be reconciled with the actual devices,
+terminals, pole arrangement, conductor identities and circuit condition.
+
 This records professional advice on the proposed arrangement, not a
 completed installation or a blanket approval of the supplied terminal-by-
 terminal diagram. The account does not document measurements of motor
