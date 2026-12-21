@@ -18,3 +18,7 @@ A scheduled period that ends on a later weekday than its start.
 A temporary, owner-selected request for the **recirculation pump** to be on or
 off, regardless of the **weekly schedule**. It has an owner-selected duration
 and does not change the schedule.
+
+**Maintenance bypass**:
+A physical, professionally approved operating function that is separate from
+the **weekly schedule** and a **manual override**.

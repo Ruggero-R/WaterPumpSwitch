@@ -103,5 +103,15 @@ A normally-open relay opens when its coil is de-energized **if the contacts
 operate correctly**. It does not ensure the pump is off during every
 software hang, output fault, welded-contact fault or manual bypass. The
 permissible behavior for power loss, restart, missing or invalid time and
-wireless loss remains undecided. A command or relay indication is not proof
-of actual pump operation or water flow.
+wireless loss remains for [issue 9](https://github.com/Ruggero-R/WaterPumpSwitch/issues/9)
+to specify within the following resolved constraints:
+
+- No operating restriction or additional continuous-run limit is established.
+- The control defaults OFF when a valid schedule or trusted switching state
+  is unavailable.
+- The two-pole protective isolator remains a mandatory independent boundary;
+  a relay or bypass is not a substitute.
+- A **maintenance bypass** may be used only when professionally approved and
+  kept separate from schedule and **manual override** behavior.
+- A relay command or indication is not required to have independent
+  pump-operation feedback.
