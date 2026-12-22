@@ -20,12 +20,42 @@ The implementation handoff contains:
 - An owner operating procedure, including protective isolation and the
   maintenance bypass.
 
+### Issue 12 firmware test and build seam
+
+The foundation for software validation is a host-runnable C++ control core
+with thin Opta and GIGA hardware adapters. Unity runs the native test suite
+on a development host; it does not require an Arduino board, relay, pump,
+Wi-Fi network, or mains connection.
+
+The core and test seam distinguish:
+
+- the weekly-schedule request,
+- the relay command issued by the Opta, and
+- pump-operation confirmation, which the control core may not infer from a
+  relay command, TCP reply, watchdog, or software heartbeat.
+
+The existing `sketch.yaml` profiles provide reproducible Opta and GIGA build
+configuration. Their exact core and board details are build inputs, not implicit
+proof of board behavior. Library or core changes must be deliberate and tested
+against both targets.
+
+Board validation is separate from the host test suite. Issue 12 establishes
+the native seam and reproducible builds; real-board compilation, pump-free
+runtime smoke testing, and direct-Wi-Fi integration occur after the foundation
+works. A board smoke test must not energize or connect the pump.
+
 ## Validation levels
 
 The following levels are independent; passing software tests does not prove
 electrical safety or physical pump behavior.
 
 ### Software tests
+
+Software tests run through the native control core and thin adapters. Unity
+tests cover external behavior and state transitions without implementing
+hardware details as test expectations. Controlled clock and persisted-state
+setup provide schedule, first-boot, invalid-state, override, and recovery
+cases.
 
 Cover schedule membership and transitions, overnight and Sunday-to-Monday
 periods, deduplication, overlapping periods, edits and copies, skipped and

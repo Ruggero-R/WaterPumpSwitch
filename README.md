@@ -62,11 +62,32 @@ commands against that folder. Each sketch folder must contain an `.ino` file
 with the same name as the folder.
 
 Profile builds use their pinned platforms and libraries rather than globally
-installed ones. No external libraries are selected yet. When firmware adds a
-library, add its exact version to the relevant profile, including any needed
-transitive libraries, and commit the profile change. Upgrade the CLI, core, or
-library versions deliberately and rebuild and retest both affected targets.
-The Mbed version is a prototype baseline, not a permanent core choice.
+installed ones. When firmware adds a library, add its exact version to the
+relevant profile, including any needed transitive libraries, and commit the
+profile change. Upgrade the CLI, core, or library versions deliberately and
+rebuild and retest both affected targets. The Mbed version is a prototype
+baseline, not a permanent core choice.
+
+## Software test seam
+
+Issue 12 establishes a host-runnable C++ control core with thin Opta and GIGA
+hardware adapters. Native Unity tests exercise control decisions without an
+Arduino board, pump, relay, Wi-Fi network, or mains connection. Test-only
+controlled clock and persisted-state setup may be used for boundary cases.
+
+The native test suite is the first validation level. It must keep these concepts
+separate:
+
+- the schedule request,
+- the relay command, and
+- pump-operation confirmation, which may only come from independent evidence
+  and is not planned as a permanent sensor.
+
+Once the native test runner is present, run it from the repository root with
+its documented command. A board compile is separate from a board runtime smoke
+test: compile both firmware targets with the profiles above, then run a board
+smoke test on the real devices only with the pump and mains safely disconnected.
+Real-board and direct-Wi-Fi validation do not establish electrical safety.
 
 ## USB upload and serial monitoring
 
@@ -126,6 +147,10 @@ grant access to active local sessions and do not cover every host or
 remote-login setup; check the actual DFU device and system permissions if
 access still fails. They have not been verified on hardware.
 
-Do not commit Wi-Fi passwords or other secrets. Hardware uploads, serial
-monitoring, and setup on Windows and macOS must be verified on those systems;
-they are not established by a Linux build.
+Do not commit Wi-Fi passwords or other secrets. Firmware credential handling
+uses a gitignored local configuration and a committed non-secret template.
+Generate or refresh the local secrets header before the build; the build must
+fail or make the board compile unusable if required credentials are absent.
+
+Hardware uploads, serial monitoring, and setup on Windows and macOS must be
+verified on those systems; they are not established by a Linux build.
