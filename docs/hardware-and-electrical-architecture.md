@@ -124,6 +124,8 @@ Use the [electrician's checklist](electrician-checklist.md) to document the
 site assessment, motor switching and protection, manual operation, enclosure,
 failure behavior, and final inspection. A heating professional must also
 confirm operating restrictions and hot-water system requirements.
+Use the [implementation and verification](implementation-and-verification.md)
+record for the handoff, acceptance matrix and test evidence requirements.
 
 A normally-open relay opens when its coil is de-energized **if the contacts
 operate correctly**. It does not ensure the pump is off during every

@@ -1,0 +1,97 @@
+# Implementation and verification
+
+This document defines the implementation handoff and acceptance evidence for
+the hot-water recirculation control system. It is an internal home-project
+record, not a professional, signed or legally binding certification.
+
+## Implementation handoff
+
+The implementation handoff contains:
+
+- Arduino source and configuration for the Opta and GIGA.
+- The retained schedule format and integrity validation.
+- The direct Wi-Fi and TCP protocol.
+- Retry, timeout and stale-status behavior.
+- Build and configuration instructions sufficient to reproduce the software.
+- Test source, test reports and relevant logs.
+- The owner-maintained wiring and commissioning record.
+- Photographs and diagrams of the actual installed arrangement.
+- An unresolved-risk register.
+- An owner operating procedure, including protective isolation and the
+  maintenance bypass.
+
+## Validation levels
+
+The following levels are independent; passing software tests does not prove
+electrical safety or physical pump behavior.
+
+### Software tests
+
+Cover schedule membership and transitions, overnight and Sunday-to-Monday
+periods, deduplication, overlapping periods, edits and copies, skipped and
+repeated local times, daylight-saving behavior, schedule integrity,
+retained state, invalid clocks, manual overrides and maintenance-bypass state.
+
+Tests distinguish schedule request, relay command and pump-operation
+confirmation. The implementation does not plan a permanent operation or flow
+sensor.
+
+### Direct-Wi-Fi integration test
+
+The bench or installed communication link is tested without the home router.
+The practical acceptance target is:
+
+- an 8-hour continuous soak;
+- 100 command/reply pairs;
+- at least 95% valid replies;
+- 10 disconnect or power-recovery cycles; and
+- no unsafe or unannounced stale state persisting beyond 30 seconds.
+
+The GIGA may mark status stale/Unknown after five seconds as specified by
+ADR-0003. Switching and communication faults leave the last relay command
+unchanged and report a fault. The test must record whether this command was
+actually issued or only remembered by the controller.
+
+The 30-second limit is a communication recovery and fault-announcement target;
+it does not require the relay to change merely because the GIGA becomes
+unavailable.
+
+### Installed-system commissioning
+
+Before energizing or accepting the installed system, all relevant safety
+checks must be completed and recorded. The owner-maintained commissioning
+record includes the date, actual equipment and terminal observations,
+photographs, checklist results, the electrician conversation summary,
+measured observations where available, and all open risks.
+
+The record does not claim signed professional certification or legal
+compliance. Failed or undocumented checks for protective isolation, motor
+and switching-device suitability, circuit protection, enclosure, power
+supplies or the maintenance bypass block energizing or acceptance.
+
+At commissioning, observe the pump once with the relay command ON and once
+with it OFF after the protective isolator and any bypass design have been
+checked. These observations confirm the arrangement at the time of
+commissioning; they do not add a permanent pump-operation or flow sensor.
+
+## Acceptance matrix
+
+| Area | Pass condition | Fail condition |
+| --- | --- | --- |
+| Schedule | Valid periods produce the agreed start and end requests; overnight and overlapping periods produce one union. | Wrong membership, missed intended transition or catch-up. |
+| Clock and DST | Valid owner-confirmed time is authoritative; repeated/skipped times follow ADR-0001. | Missing or implausible time permits scheduling. |
+| First boot | Valid schedule and trusted clock resume automatically; invalid state remains OFF with a fault. | Schedule resumes with invalid state or remains OFF with valid state. |
+| Power loss | Pump defaults OFF; manual overrides are discarded; valid retained schedule resumes when trusted state returns. | Override or invalid schedule is restored. |
+| GIGA loss | Opta scheduling continues locally and GIGA status becomes stale/Unknown promptly. | Link loss disables local scheduling or status remains apparently live. |
+| Switching fault | Last relay command remains unchanged and a fault is reported. | State is silently changed or watchdog/TCP activity is treated as pump proof. |
+| Invalid edit | Rejected edit leaves the accepted schedule and active override unchanged. | Rejected edit partially applies or is reported as applied. |
+| Manual override | Replacement, expiry and cancellation follow ADR semantics. | Override survives power loss or actual schedule edit changes it incorrectly. |
+| Maintenance bypass | Bypass disables schedule and override relay commands and requires acknowledgement after removal. | Relay commands bypass bypass protection or removal clears it silently. |
+| Commissioning | Pump and relay observations, isolation and professional discussion are recorded and no safety risk is open. | Required safety check is failed or undocumented. |
+
+## Evidence retention
+
+Keep test reports, source/configuration records and the commissioning record
+in this repository. Record final live observations in a comment on issue
+#10. Update the unresolved-risk register rather than deleting or overwriting
+it.
