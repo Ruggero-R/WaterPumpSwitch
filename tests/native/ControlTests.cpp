@@ -23,7 +23,11 @@ void testScheduleIsActiveAtStartAndInactiveAtEnd() {
         {ClockStatus::valid, 2, 540},
         OverrideMode::none
     };
-    TEST_ASSERT_EQUAL_INT(RelayCommand::on, evaluate(context).command);
+    const Decision decision = evaluate(context);
+    TEST_ASSERT_EQUAL_INT(RelayCommand::on, decision.command);
+    TEST_ASSERT_EQUAL_INT(
+        PumpOperationConfirmation::unconfirmed,
+        decision.pump_operation);
 
     context.clock.minute_of_day = 600;
     TEST_ASSERT_EQUAL_INT(RelayCommand::off, evaluate(context).command);

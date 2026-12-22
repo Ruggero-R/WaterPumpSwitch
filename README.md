@@ -83,6 +83,11 @@ provides compile-only board boundaries in `src/boards`. The Opta boundary
 evaluates relay-command decisions; the GIGA boundary defines a schedule-request
 port without implementing a transport. Neither profile drives a relay or
 connects to Wi-Fi.
+The current core supports a single same-day interval; multiple periods,
+overnight/week-wrap behavior, and DST handling remain deferred with the full
+scheduler. Each decision also exposes pump-operation confirmation separately
+from its relay command and remains `unconfirmed`; the core cannot prove that a
+command operated the pump.
 
 Run the host-native Unity tests from the repository root:
 

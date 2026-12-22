@@ -9,6 +9,11 @@ enum class RelayCommand : uint8_t {
     on
 };
 
+enum class PumpOperationConfirmation : uint8_t {
+    unconfirmed,
+    confirmed_by_independent_evidence
+};
+
 enum class OverrideMode : uint8_t {
     none,
     force_off,
@@ -63,6 +68,7 @@ enum class DecisionStatus : uint8_t {
 struct Decision {
     DecisionStatus status;
     RelayCommand command;
+    PumpOperationConfirmation pump_operation;
 };
 
 ScheduleRequestStatus submitScheduleRequest(

@@ -10,9 +10,17 @@ bool isValidScheduleRequest(const ScheduleRequest& request) {
            request.end_minute <= 1440;
 }
 
-Decision failOff(DecisionStatus status) {
-    Decision decision = {status, RelayCommand::off};
+Decision makeDecision(DecisionStatus status, RelayCommand command) {
+    Decision decision = {
+        status,
+        command,
+        PumpOperationConfirmation::unconfirmed
+    };
     return decision;
+}
+
+Decision failOff(DecisionStatus status) {
+    return makeDecision(status, RelayCommand::off);
 }
 
 }
@@ -56,18 +64,15 @@ Decision evaluate(const DecisionContext& context) {
     }
 
     if (context.override_mode == OverrideMode::force_off) {
-        Decision decision = {DecisionStatus::ready, RelayCommand::off};
-        return decision;
+        return makeDecision(DecisionStatus::ready, RelayCommand::off);
     }
 
     if (context.override_mode == OverrideMode::force_on) {
-        Decision decision = {DecisionStatus::ready, RelayCommand::on};
-        return decision;
+        return makeDecision(DecisionStatus::ready, RelayCommand::on);
     }
 
     if (!context.schedule.configured) {
-        Decision decision = {DecisionStatus::ready, RelayCommand::off};
-        return decision;
+        return makeDecision(DecisionStatus::ready, RelayCommand::off);
     }
 
     const ScheduleRequest& schedule = context.schedule.accepted_request;
@@ -76,11 +81,9 @@ Decision evaluate(const DecisionContext& context) {
         context.clock.minute_of_day >= schedule.start_minute &&
         context.clock.minute_of_day < schedule.end_minute;
 
-    Decision decision = {
+    return makeDecision(
         DecisionStatus::ready,
-        active ? RelayCommand::on : RelayCommand::off
-    };
-    return decision;
+        active ? RelayCommand::on : RelayCommand::off);
 }
 
 }
