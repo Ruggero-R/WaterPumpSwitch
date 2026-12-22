@@ -41,6 +41,14 @@ on the target Mac.
 
 ## Build profiles
 
+The checked-in profiles use Arduino CLI 1.3.1 and Arduino Mbed 4.6.0. Their
+exact board identifiers are:
+
+| Profile | FQBN |
+| --- | --- |
+| `opta` | `arduino:mbed_opta:opta:split=100_0,target_core=cm7,security=none` |
+| `giga` | `arduino:mbed_giga:giga:split=100_0,target_core=cm7,security=none` |
+
 The profiles in `sketch.yaml` select Arduino Mbed 4.6.0 and the M7 main core:
 
 | Profile | Board | Flash split |
@@ -69,6 +77,34 @@ rebuild and retest both affected targets. The Mbed version is a prototype
 baseline, not a permanent core choice.
 
 ## Software test seam
+
+The initial implementation keeps control decisions in `src/control` and
+provides compile-only board boundaries in `src/boards`. The Opta boundary
+evaluates relay-command decisions; the GIGA boundary defines a schedule-request
+port without implementing a transport. Neither profile drives a relay or
+connects to Wi-Fi.
+
+Run the host-native Unity tests from the repository root:
+
+```sh
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+CMake 3.14 or newer is required. CMake fetches Unity v2.7.0 at the pinned
+commit `b6763fbd9cedfacaa89e2ad9fd00d615a234e355`; the first configure
+therefore requires network access. The native tests cover representative schedule
+boundaries, override precedence, rejected-request state preservation, and
+explicit fail-off statuses when clock or persisted state is unavailable. The
+core accepts time and state snapshots as inputs so tests need no board, RTC, or
+storage hardware.
+
+For local Wi-Fi credentials, copy `arduino_secrets.h.example` to the ignored
+`arduino_secrets.h` and replace its placeholders. Current builds do not consume
+credentials because Wi-Fi is not implemented. When a credential-consuming
+feature is added, it must report missing credentials explicitly; never commit
+the local header or real credentials.
 
 Issue 12 establishes a host-runnable C++ control core with thin Opta and GIGA
 hardware adapters. Native Unity tests exercise control decisions without an
