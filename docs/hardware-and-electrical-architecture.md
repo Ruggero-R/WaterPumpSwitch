@@ -127,17 +127,31 @@ confirm operating restrictions and hot-water system requirements.
 
 A normally-open relay opens when its coil is de-energized **if the contacts
 operate correctly**. It does not ensure the pump is off during every
-software hang, output fault, welded-contact fault or manual bypass. The
-permissible behavior for power loss, restart, missing or invalid time and
-wireless loss remains for [issue 9](https://github.com/Ruggero-R/WaterPumpSwitch/issues/9)
-to specify within the following resolved constraints:
+output fault, welded-contact fault or manual bypass. Failure and recovery
+behavior is recorded in [ADR-0003](adr/0003-failure-and-recovery.md):
 
 - No operating restriction or additional continuous-run limit is established.
 - The control defaults OFF when a valid schedule or trusted switching state
   is unavailable.
+- At boot, the schedule and clock are retained and trusted only when schedule
+  integrity checks pass and the clock is plausible or has been confirmed by the
+  owner. Otherwise the pump remains OFF with a clock or status fault.
+- The weekly schedule resumes automatically after first boot with valid
+  schedule and clock state. No explicit owner recovery action is required.
+- A manual override is not retained or restored across power loss.
+- Wireless loss leaves the Opta schedule operating locally. The GIGA shows
+  stale/Unknown status after five seconds without a valid reply and retries.
+- Missing or implausibly invalid RTC time disables schedule activity until a
+  valid owner-confirmed time is available. The owner-confirmed clock is
+  authoritative; the system does not assume an external time source.
+- Switching/control faults leave the last relay command unchanged and report a
+  communication or switching fault. The design does not use a watchdog or TCP
+  heartbeat to prove relay health.
 - The two-pole protective isolator remains a mandatory independent boundary;
   a relay or bypass is not a substitute.
 - A **maintenance bypass** may be used only when professionally approved and
-  kept separate from schedule and **manual override** behavior.
+  kept separate from schedule and **manual override** behavior. It disables
+  schedule and override relay commands and must be explicitly acknowledged
+  after physical removal.
 - A relay command or indication is not required to have independent
   pump-operation feedback.
