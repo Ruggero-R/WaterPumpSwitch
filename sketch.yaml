@@ -1,0 +1,9 @@
+profiles:
+  opta:
+    fqbn: arduino:mbed_opta:opta:split=100_0,target_core=cm7,security=none
+    platforms:
+      - platform: arduino:mbed_opta (4.6.0)
+  giga:
+    fqbn: arduino:mbed_giga:giga:split=100_0,target_core=cm7,security=none
+    platforms:
+      - platform: arduino:mbed_giga (4.6.0)

@@ -1,0 +1,131 @@
+# WaterPumpSwitch development
+
+The Opta and GIGA firmware has not been implemented yet. This guide prepares
+the development tools; the current `WaterPumpSwitch.ino` is empty and is not
+buildable application firmware.
+
+## Set up a computer
+
+1. Install Git and [Arduino CLI 1.3.1](https://github.com/arduino/arduino-cli/releases/tag/v1.3.1).
+   Download the Windows 64-bit, Linux 64-bit, or macOS ARM64 archive for your
+   computer. Extract it and put `arduino-cli` (`arduino-cli.exe` on Windows)
+   on your `PATH`. Open a new terminal and check:
+
+   ```sh
+   git --version
+   arduino-cli version
+   ```
+
+   The profiles do not install or pin the CLI itself. Use 1.3.1 as the
+   baseline; changing it requires rechecking the workflow.
+2. Clone the repository, keeping `WaterPumpSwitch` as the folder name:
+
+   ```sh
+   git clone https://github.com/Ruggero-R/WaterPumpSwitch.git WaterPumpSwitch
+   cd WaterPumpSwitch
+   arduino-cli core update-index
+   ```
+
+   Open this folder in VS Code and use its integrated terminal, or use a
+   regular terminal. No container or editor extension is required.
+3. When a sketch exists, compile it using the appropriate profile as shown
+   below. The first profile build downloads its pinned core and tools, so it
+   needs an internet connection and can take longer. The CLI caches these
+   dependencies locally; they are not copied between computers.
+
+On Apple Silicon, the CLI has a native ARM64 download, but the Mbed core's
+compiler package is for Intel macOS. Rosetta 2 may be required; macOS can
+prompt to install it, or it can be installed with
+`softwareupdate --install-rosetta`. This combination still needs verification
+on the target Mac.
+
+## Build profiles
+
+The profiles in `sketch.yaml` select Arduino Mbed 4.6.0 and the M7 main core:
+
+| Profile | Board | Flash split |
+| --- | --- | --- |
+| `opta` | Opta WiFi | 2 MB M7 |
+| `giga` | GIGA R1 WiFi | 2 MB M7, M4 in SDRAM |
+
+Once firmware exists in this sketch folder, build from the repository root:
+
+```sh
+arduino-cli compile --profile opta .
+arduino-cli compile --profile giga .
+```
+
+These are separate board targets, not instructions to upload the same firmware
+to both devices. When separate firmware sketches are created, move each
+profile into the `sketch.yaml` in its corresponding sketch folder and run
+commands against that folder. Each sketch folder must contain an `.ino` file
+with the same name as the folder.
+
+Profile builds use their pinned platforms and libraries rather than globally
+installed ones. No external libraries are selected yet. When firmware adds a
+library, add its exact version to the relevant profile, including any needed
+transitive libraries, and commit the profile change. Upgrade the CLI, core, or
+library versions deliberately and rebuild and retest both affected targets.
+The Mbed version is a prototype baseline, not a permanent core choice.
+
+## USB upload and serial monitoring
+
+Upload replaces the board's existing firmware. Only upload with permission to
+do so on a safely isolated bench setup; do not connect or energize the pump
+for development tests. Software builds and USB tests do not establish
+electrical safety or confirm pump operation.
+
+Connect one intended board with a USB data cable and identify its serial port:
+
+```sh
+arduino-cli board list
+```
+
+Ports are computer-specific, such as `COM3` on Windows, `/dev/ttyACM0` on
+Ubuntu, or `/dev/cu.usbmodem...` on macOS. Replace `PORT` below with the
+actual port, and use `giga` instead of `opta` for the GIGA sketch:
+
+```sh
+arduino-cli compile --profile opta --upload --port PORT .
+arduino-cli monitor --port PORT --config baudrate=115200
+```
+
+Use the baud rate expected by the firmware; serial output requires a sketch
+that initializes and writes to the serial interface. Stop the monitor before
+uploading again. Keep only the intended target connected while uploading,
+especially if several identical boards are present. Upload uses DFU and the
+board can disconnect and reappear during the transition; check the port again
+afterward. If `board list` shows an unknown board, identify the port from the
+operating system and select the target with the profile.
+
+If the board is not detected, check the data cable, power and operating
+system's device list. On Windows, check Device Manager and Arduino's board
+driver guidance. On macOS, check the `/dev/cu.*` device list and any system
+security prompts. On Ubuntu, check access to the serial device and the USB
+device in DFU/bootloader mode: serial group membership alone may not grant DFU
+access. Ask an administrator to configure appropriately scoped udev
+permissions when needed, then reconnect the board. Avoid running the IDE or
+CLI as root. If upload fails, close other serial applications, check the
+selected board and port, and consult the board's bootloader recovery
+instructions before retrying.
+
+On Ubuntu, `ls -l /dev/ttyACM0` shows the serial device's group; replace the
+path with the actual port. If that group is `dialout`, a local administrator
+can add your user with `sudo usermod -aG dialout "$USER"`; log out and back in
+before retrying. Do not assume this also grants DFU access. For a local
+graphical login, an administrator can instead configure narrowly scoped udev
+rules for the Mbed 4.6.0 DFU IDs in `/etc/udev/rules.d/99-water-pump-arduino.rules`:
+
+```udev
+SUBSYSTEM=="usb", ATTR{idVendor}=="2341", ATTR{idProduct}=="0364", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="2341", ATTR{idProduct}=="0366", TAG+="uaccess"
+```
+
+Run `sudo udevadm control --reload-rules` and reconnect the board. These rules
+grant access to active local sessions and do not cover every host or
+remote-login setup; check the actual DFU device and system permissions if
+access still fails. They have not been verified on hardware.
+
+Do not commit Wi-Fi passwords or other secrets. Hardware uploads, serial
+monitoring, and setup on Windows and macOS must be verified on those systems;
+they are not established by a Linux build.
