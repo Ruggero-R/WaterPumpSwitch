@@ -1,8 +1,9 @@
 # WaterPumpSwitch development
 
-The Opta and GIGA firmware has not been implemented yet. This guide prepares
-the development tools; the current `WaterPumpSwitch.ino` is empty and is not
-buildable application firmware.
+The Opta is the local control authority and direct-Wi-Fi TCP server. The GIGA
+is the Wi-Fi station and TCP client that polls Opta status once per second.
+Only the Opta's acknowledged relay command is displayed as live status; stale
+or unknown status is not pump-operation confirmation.
 
 ## Set up a computer
 
@@ -56,7 +57,7 @@ The profiles in `sketch.yaml` select Arduino Mbed 4.6.0 and the M7 main core:
 | `opta` | Opta WiFi | 2 MB M7 |
 | `giga` | GIGA R1 WiFi | 2 MB M7, M4 in SDRAM |
 
-Once firmware exists in this sketch folder, build from the repository root:
+Build from the repository root:
 
 ```sh
 arduino-cli compile --profile opta .
@@ -78,11 +79,11 @@ baseline, not a permanent core choice.
 
 ## Software test seam
 
-The initial implementation keeps control decisions in `src/control` and
-provides compile-only board boundaries in `src/boards`. The Opta boundary
-evaluates relay-command decisions; the GIGA boundary defines a schedule-request
-port without implementing a transport. Neither profile drives a relay or
-connects to Wi-Fi.
+The implementation keeps control decisions in `src/control` and provides thin
+board boundaries in `src/boards`. The Opta profile hosts the direct-Wi-Fi TCP
+status server; the GIGA profile is the TCP client and polls status once per
+second. Neither profile uses communication to change a schedule or issue a
+relay-control command.
 The current core supports a single same-day interval; multiple periods,
 overnight/week-wrap behavior, and DST handling remain deferred with the full
 scheduler. Each decision also exposes pump-operation confirmation separately
@@ -106,10 +107,8 @@ core accepts time and state snapshots as inputs so tests need no board, RTC, or
 storage hardware.
 
 For local Wi-Fi credentials, copy `arduino_secrets.h.example` to the ignored
-`arduino_secrets.h` and replace its placeholders. Current builds do not consume
-credentials because Wi-Fi is not implemented. When a credential-consuming
-feature is added, it must report missing credentials explicitly; never commit
-the local header or real credentials.
+`arduino_secrets.h` and replace its placeholders. Firmware builds require this
+header; never commit the local header or real credentials.
 
 Issue 12 establishes a host-runnable C++ control core with thin Opta and GIGA
 hardware adapters. Native Unity tests exercise control decisions without an
