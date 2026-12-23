@@ -34,10 +34,10 @@ The core and test seam distinguish:
 - pump-operation confirmation, which the control core may not infer from a
   relay command, TCP reply, watchdog, or software heartbeat.
 
-The existing `sketch.yaml` profiles provide reproducible Opta and GIGA build
-configuration. Their exact core and board details are build inputs, not implicit
-proof of board behavior. Library or core changes must be deliberate and tested
-against both targets.
+The `sketch.yaml` profile in each board's sketch folder provides reproducible
+Opta or GIGA build configuration. Their exact core and board details are build
+inputs, not implicit proof of board behavior. Library or core changes must be
+deliberate and tested against both targets.
 
 Board validation is separate from the host test suite. Issue 12 establishes
 the native seam and reproducible builds; real-board compilation, pump-free
@@ -86,6 +86,50 @@ The 30-second limit is a communication recovery and fault-announcement target;
 it does not require the relay to change merely because the GIGA becomes
 unavailable.
 
+#### Issue 13 status exchange
+
+The Opta is the direct-Wi-Fi access point at `192.168.4.1` and TCP server on
+port `8080`; the GIGA is the station and TCP client. The GIGA requests status
+once per second using versioned newline-delimited JSON:
+
+```json
+{"v":1,"type":"get_status"}
+```
+
+The protocol permits a response such as:
+
+```json
+{"v":1,"relay_command":"ON"}
+```
+
+`relay_command` may also be `"OFF"`. The current Opta sketch always reports
+the placeholder `OFF`; it is not connected to the control core or a physical
+relay. Only a complete version-1 response with one of these values is valid.
+A TCP connection, heartbeat, malformed frame, unsupported version or
+incomplete response does not refresh status freshness.
+
+The GIGA measures freshness with its own monotonic elapsed timer. It displays
+Unknown until the first valid response, then Live while valid responses arrive.
+After 5,000 ms without a valid response, it marks communication Stale and
+retains the last acknowledged relay command as stale. If the connection remains
+silent, it closes and reconnects at the stale threshold, using bounded backoff
+starting at one second and capped at five seconds. This cap applies to the
+delay between attempts, not their execution time or the total recovery time.
+Communication returns to Live only after a valid response.
+
+This exchange is status-only: GIGA polling and retries do not send schedule or
+relay-control commands. The intended local schedule and relay control are not
+yet integrated into the Opta sketch. Displayed status is not pump-operation
+confirmation. Wi-Fi security and credential provisioning are outside this issue.
+
+Issue 13 software verification covers valid and invalid frames, startup
+Unknown, the five-second stale transition, recovery to Live, and unchanged
+control-core decisions during communication loss. On isolated boards, an Opta
+firmware re-upload caused the GIGA to report Stale while retaining OFF, then
+return to Live automatically. This restart test did not verify physical relay
+or pump operation, a full power cycle, the eight-hour soak, or the remaining
+integration acceptance targets.
+
 ### Installed-system commissioning
 
 Before energizing or accepting the installed system, all relevant safety
@@ -112,7 +156,7 @@ commissioning; they do not add a permanent pump-operation or flow sensor.
 | Clock and DST | Valid owner-confirmed time is authoritative; repeated/skipped times follow ADR-0001. | Missing or implausible time permits scheduling. |
 | First boot | Valid schedule and trusted clock resume automatically; invalid state remains OFF with a fault. | Schedule resumes with invalid state or remains OFF with valid state. |
 | Power loss | Pump defaults OFF; manual overrides are discarded; valid retained schedule resumes when trusted state returns. | Override or invalid schedule is restored. |
-| GIGA loss | Opta scheduling continues locally and GIGA status becomes stale/Unknown promptly. | Link loss disables local scheduling or status remains apparently live. |
+| GIGA loss | Opta scheduling continues locally; GIGA shows Unknown before its first valid reply and marks retained status Stale after five seconds without a valid reply. | Link loss disables local scheduling or stale/Unknown status is shown as Live. |
 | Switching fault | Last relay command remains unchanged and a fault is reported. | State is silently changed or watchdog/TCP activity is treated as pump proof. |
 | Invalid edit | Rejected edit leaves the accepted schedule and active override unchanged. | Rejected edit partially applies or is reported as applied. |
 | Manual override | Replacement, expiry and cancellation follow ADR semantics. | Override survives power loss or actual schedule edit changes it incorrectly. |

@@ -16,9 +16,9 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(unity)
 
 add_library(water_pump_control
-    src/control/Control.cpp
+    libraries/WaterPumpControl/src/control/Control.cpp
 )
-target_include_directories(water_pump_control PUBLIC src)
+target_include_directories(water_pump_control PUBLIC libraries/WaterPumpControl/src)
 
 add_executable(control_tests
     tests/native/ControlTests.cpp
@@ -26,3 +26,19 @@ add_executable(control_tests
 target_link_libraries(control_tests PRIVATE water_pump_control unity)
 
 add_test(NAME control_tests COMMAND control_tests)
+
+add_executable(giga_sketch_tests
+    tests/native/GigaSketchTests.cpp
+)
+target_include_directories(giga_sketch_tests PRIVATE tests/native/arduino)
+target_link_libraries(giga_sketch_tests PRIVATE water_pump_control unity)
+
+add_test(NAME giga_sketch_tests COMMAND giga_sketch_tests)
+
+add_executable(opta_sketch_tests
+    tests/native/OptaSketchTests.cpp
+)
+target_include_directories(opta_sketch_tests PRIVATE tests/native/arduino)
+target_link_libraries(opta_sketch_tests PRIVATE water_pump_control unity)
+
+add_test(NAME opta_sketch_tests COMMAND opta_sketch_tests)

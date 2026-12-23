@@ -1,9 +1,15 @@
 # WaterPumpSwitch development
 
-The Opta is the local control authority and direct-Wi-Fi TCP server. The GIGA
-is the Wi-Fi station and TCP client that polls Opta status once per second.
-Only the Opta's acknowledged relay command is displayed as live status; stale
-or unknown status is not pump-operation confirmation.
+The Opta is the designated local control authority and direct-Wi-Fi TCP server.
+The GIGA is the Wi-Fi station and TCP client that polls Opta status once per second.
+The GIGA reports the Opta's acknowledged relay command over serial; stale or
+unknown status is not pump-operation confirmation. The Opta access point uses
+the static address `192.168.4.1` and TCP port `8080`. After a wireless
+disconnect the GIGA retries the Wi-Fi and TCP connections with bounded backoff.
+
+The current Opta sketch reports a placeholder `OFF` command: it is not yet
+connected to the control core, a schedule, or a physical relay. Do not treat
+the sketches as a working pump controller.
 
 ## Set up a computer
 
@@ -29,10 +35,12 @@ or unknown status is not pump-operation confirmation.
 
    Open this folder in VS Code and use its integrated terminal, or use a
    regular terminal. No container or editor extension is required.
-3. When a sketch exists, compile it using the appropriate profile as shown
-   below. The first profile build downloads its pinned core and tools, so it
-   needs an internet connection and can take longer. The CLI caches these
-   dependencies locally; they are not copied between computers.
+3. Copy `arduino_secrets.h.example` to the ignored `arduino_secrets.h` in the
+   repository root and replace its placeholders. Both sketches use this file;
+   builds fail if it is missing. Never commit the local header or credentials.
+4. Compile each sketch using its profile as shown below. The first profile
+   build downloads its pinned core and tools, so it needs an internet connection
+   and can take longer. The CLI caches these dependencies locally.
 
 On Apple Silicon, the CLI has a native ARM64 download, but the Mbed core's
 compiler package is for Intel macOS. Rosetta 2 may be required; macOS can
@@ -50,7 +58,8 @@ exact board identifiers are:
 | `opta` | `arduino:mbed_opta:opta:split=100_0,target_core=cm7,security=none` |
 | `giga` | `arduino:mbed_giga:giga:split=100_0,target_core=cm7,security=none` |
 
-The profiles in `sketch.yaml` select Arduino Mbed 4.6.0 and the M7 main core:
+Each sketch has its own `sketch.yaml` profile selecting Arduino Mbed 4.6.0
+and the M7 main core:
 
 | Profile | Board | Flash split |
 | --- | --- | --- |
@@ -60,29 +69,28 @@ The profiles in `sketch.yaml` select Arduino Mbed 4.6.0 and the M7 main core:
 Build from the repository root:
 
 ```sh
-arduino-cli compile --profile opta .
-arduino-cli compile --profile giga .
+arduino-cli compile --profile opta sketches/Opta
+arduino-cli compile --profile giga sketches/Giga
 ```
 
-These are separate board targets, not instructions to upload the same firmware
-to both devices. When separate firmware sketches are created, move each
-profile into the `sketch.yaml` in its corresponding sketch folder and run
-commands against that folder. Each sketch folder must contain an `.ino` file
-with the same name as the folder.
+Each sketch folder contains its board-specific `.ino` file. Both profiles
+reference the repository-local `libraries/WaterPumpControl` library directly;
+Arduino CLI 1.3.0 or later is required for local profile libraries.
 
-Profile builds use their pinned platforms and libraries rather than globally
-installed ones. When firmware adds a library, add its exact version to the
-relevant profile, including any needed transitive libraries, and commit the
-profile change. Upgrade the CLI, core, or library versions deliberately and
-rebuild and retest both affected targets. The Mbed version is a prototype
-baseline, not a permanent core choice.
+Profile builds use their pinned platforms and declared libraries rather than
+globally installed ones. When firmware adds an indexed library, add its exact
+version to the relevant profile, including any needed transitive libraries,
+and commit the profile change. Upgrade the CLI, core, or library versions
+deliberately and rebuild and retest both affected targets. The Mbed version is
+a prototype baseline, not a permanent core choice.
 
 ## Software test seam
 
-The implementation keeps control decisions in `src/control` and provides thin
-board boundaries in `src/boards`. The Opta profile hosts the direct-Wi-Fi TCP
-status server; the GIGA profile is the TCP client and polls status once per
-second. Neither profile uses communication to change a schedule or issue a
+The shared library keeps control decisions in
+`libraries/WaterPumpControl/src/control` and thin board boundaries in
+`libraries/WaterPumpControl/src/boards`. The Opta sketch hosts the direct-Wi-Fi
+TCP status server; the GIGA sketch is the TCP client and polls status once per
+second. Neither sketch uses communication to change a schedule or issue a
 relay-control command.
 The current core supports a single same-day interval; multiple periods,
 overnight/week-wrap behavior, and DST handling remain deferred with the full
@@ -105,10 +113,6 @@ boundaries, override precedence, rejected-request state preservation, and
 explicit fail-off statuses when clock or persisted state is unavailable. The
 core accepts time and state snapshots as inputs so tests need no board, RTC, or
 storage hardware.
-
-For local Wi-Fi credentials, copy `arduino_secrets.h.example` to the ignored
-`arduino_secrets.h` and replace its placeholders. Firmware builds require this
-header; never commit the local header or real credentials.
 
 Issue 12 establishes a host-runnable C++ control core with thin Opta and GIGA
 hardware adapters. Native Unity tests exercise control decisions without an
@@ -144,12 +148,21 @@ arduino-cli board list
 
 Ports are computer-specific, such as `COM3` on Windows, `/dev/ttyACM0` on
 Ubuntu, or `/dev/cu.usbmodem...` on macOS. Replace `PORT` below with the
-actual port, and use `giga` instead of `opta` for the GIGA sketch:
+actual port:
 
 ```sh
-arduino-cli compile --profile opta --upload --port PORT .
+arduino-cli compile --profile opta --upload --port PORT sketches/Opta
+# Or, for the GIGA:
+arduino-cli compile --profile giga --upload --port PORT sketches/Giga
 arduino-cli monitor --port PORT --config baudrate=115200
 ```
+
+With both boards running, the GIGA serial monitor reports
+`Communication: Live` after a valid response. If responses stop, it reports
+`Stale` after five seconds and retains the last acknowledged command; it
+returns to `Live` after a valid response. Reconnection time can exceed the
+five-second maximum backoff because Wi-Fi and TCP connection attempts also
+take time.
 
 Use the baud rate expected by the firmware; serial output requires a sketch
 that initializes and writes to the serial interface. Stop the monitor before

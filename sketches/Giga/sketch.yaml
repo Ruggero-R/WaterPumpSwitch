@@ -1,0 +1,7 @@
+profiles:
+  giga:
+    fqbn: arduino:mbed_giga:giga:split=100_0,target_core=cm7,security=none
+    platforms:
+      - platform: arduino:mbed_giga (4.6.0)
+    libraries:
+      - dir: ../../libraries/WaterPumpControl
