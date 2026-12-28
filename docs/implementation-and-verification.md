@@ -61,6 +61,10 @@ Cover schedule membership and transitions, overnight and Sunday-to-Monday
 periods, deduplication, overlapping periods, edits and copies, skipped and
 repeated local times, daylight-saving behavior, schedule integrity,
 retained state, invalid clocks, manual overrides and maintenance-bypass state.
+Clock tests also cover the 2026–2100 calendar range, regression against the
+integrity-protected last trusted timestamp, missing or corrupt trust state,
+owner confirmation, and immediate schedule reevaluation after an acknowledged
+correction without catch-up.
 
 Tests distinguish schedule request, relay command and pump-operation
 confirmation. The implementation does not plan a permanent operation or flow
@@ -152,10 +156,14 @@ time request may use:
 {"v":2,"type":"confirm_time","year":2026,"month":12,"day":28,"weekday":2,"minute":550}
 ```
 
-Native tests cover valid and corrupt retained slots, clock calendar/range and
-regression checks, explicit owner confirmation, v2 parsing, and sketch boot
-status. These tests do not prove RTC hardware behavior or EEPROM wear,
-retention across real power loss, or owner-console wiring.
+Native tests must cover valid and corrupt retained slots, clock calendar/range
+and regression checks, missing or corrupt last-trusted-time state, explicit
+owner confirmation, v2 parsing, correction acknowledgement ordering, and
+sketch boot status. GIGA result handling must distinguish rejection from an
+unconfirmed result after five seconds without acknowledgement, accept a late
+acknowledgement, and allow only owner-initiated retries. These tests do not
+prove RTC hardware behavior or EEPROM wear, retention across real power loss,
+or owner-console wiring.
 
 ### Installed-system commissioning
 
@@ -180,7 +188,10 @@ commissioning; they do not add a permanent pump-operation or flow sensor.
 | Area | Pass condition | Fail condition |
 | --- | --- | --- |
 | Schedule | Valid periods produce the agreed start and end requests; overnight and overlapping periods produce one union. | Wrong membership, missed intended transition or catch-up. |
-| Clock and DST | Valid owner-confirmed time is authoritative; repeated/skipped times follow ADR-0001. | Missing or implausible time permits scheduling. |
+| Clock and DST | Valid owner-confirmed local time is in the 2026–2100 range and does not regress from the integrity-protected last trusted time; repeated/skipped times follow ADR-0001. | Missing, invalid, corrupt, or regressed clock trust permits scheduling, or repeated/skipped times create catch-up activity. |
+| Clock correction | GIGA reports Applied only after Opta validates, stores, applies, and acknowledges the correction; Opta immediately reevaluates schedule membership. | Correction is reported Applied before acknowledgement, rejection changes the accepted clock, or crossed periods are replayed. |
+| Clock correction result | After five seconds without a result, GIGA reports Unconfirmed rather than Applied or Rejected; a late acknowledgement updates the result, and retries are owner-initiated. | Missing acknowledgement is presented as proof of rejection or application, or a retry is sent automatically. |
+| Next transition | GIGA shows the next local date/time and ON/OFF state, or clearly shows no scheduled transition; it updates after clock or schedule changes and shows no countdown. | Transition is stale, lacks its target state, or an empty schedule appears to have a next transition. |
 | First boot | Valid schedule and trusted clock resume automatically; invalid state remains OFF with a fault. | Schedule resumes with invalid state or remains OFF with valid state. |
 | Power loss | Pump defaults OFF; manual overrides are discarded; valid retained schedule resumes when trusted state returns. | Override or invalid schedule is restored. |
 | GIGA loss | Opta scheduling continues locally; GIGA shows Unknown before its first valid reply and marks retained status Stale after five seconds without a valid reply. | Link loss disables local scheduling or stale/Unknown status is shown as Live. |
