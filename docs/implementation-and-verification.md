@@ -153,7 +153,7 @@ invalid clock state, and invalid persisted schedule state. A confirmed local
 time request may use:
 
 ```json
-{"v":2,"type":"confirm_time","year":2026,"month":12,"day":28,"weekday":2,"minute":550}
+{"v":2,"type":"confirm_time","year":2026,"month":12,"day":28,"weekday":1,"minute":550}
 ```
 
 Native tests must cover valid and corrupt retained slots, clock calendar/range
@@ -170,7 +170,7 @@ or owner-console wiring.
 The GIGA can send an owner-confirmed local wall-clock correction using:
 
 ```json
-{"v":2,"type":"confirm_time","year":2026,"month":12,"day":28,"weekday":2,"minute":550}
+{"v":2,"type":"confirm_time","year":2026,"month":12,"day":28,"weekday":1,"minute":550}
 ```
 
 The Opta validates the requested calendar value and its relationship to the
@@ -187,7 +187,7 @@ exist, the next schedule transition. Transition fields use the next local date,
 minute of day, weekday and target relay command:
 
 ```json
-{"v":2,"relay_command":"OFF","fault":"NONE","pump_operation":"UNCONFIRMED","clock_status":"TRUSTED","next_present":true,"next_year":2026,"next_month":12,"next_day":28,"next_weekday":2,"next_minute":540,"next_relay":"ON"}
+{"v":2,"relay_command":"OFF","fault":"NONE","pump_operation":"UNCONFIRMED","clock_status":"TRUSTED","next_present":true,"next_year":2026,"next_month":12,"next_day":28,"next_weekday":1,"next_minute":540,"next_relay":"ON"}
 ```
 
 The GIGA displays `Applied` only after the Opta acknowledgement, `Rejected`
@@ -196,6 +196,85 @@ Late acknowledgements update the result but retries remain owner-initiated.
 The GIGA display uses the next local date and time plus `ON` or `OFF`; it does
 not display a countdown. It shows no scheduled transition when the trusted
 clock or schedule cannot produce one.
+
+#### Issue 15 bench test, 2026-12-28
+
+The Opta and GIGA ran firmware from commit `f53b547` on a pump-free bench.
+Both uploads succeeded. The owner confirmed using the host's local time and
+power-cycled the Opta during the test.
+
+- The GIGA reported `Applied` for a current-time correction and `Rejected`
+  for a 2025 date.
+- After the Opta power cycle, a correction one minute before the previously
+  accepted time was `Unconfirmed` on the first attempt and `Rejected` on an
+  owner-authorized retry. This is consistent with retained regression
+  protection but does not independently prove the retained clock is valid:
+  storage errors also cause rejection.
+- The final current-time correction was `Unconfirmed` on one attempt and
+  `Applied` on an owner-authorized retry.
+- The GIGA reported communication `Unknown`, not `Live`, with these results.
+  Its displayed clock and fault fields were therefore not verified Opta status.
+
+Inspection of that revision identified two communication risks: the GIGA's 128-byte
+receive buffer cannot hold a 144-byte v2 status frame reporting
+`PERSISTED_STATE_UNAVAILABLE`, and serial clock requests are forwarded without
+a newline terminator. The raw Opta status frame was not captured during this
+test, so the exact cause of the observed `Unknown` state was not proven.
+At that revision the Opta also did not refresh its confirmed clock from the
+RTC in `loop()`; schedule progression over time was not established.
+
+Next-transition display, RTC advancement and retention, actual relay operation,
+late acknowledgements, the eight-hour soak, 100 command/reply pairs and ten
+recovery cycles were not verified. Do not connect or energize the pump based on
+these results.
+
+#### Issue 15 follow-up bench test, 2026-12-28
+
+The pump-free boards were reflashed with the subsequent fixes based on
+`f53b547`. The GIGA reported `Live`, an unavailable persisted schedule,
+`OFF`, and a trusted clock. A current-time correction was acknowledged
+`Applied` in 3.21 seconds. One hundred sequential invalid-date corrections
+received 100 `Rejected` replies while the GIGA reported `Live`.
+
+During an Opta firmware re-upload, the GIGA reported `Stale` and then `Live`;
+the observed interval between those two reports was 24.1 seconds. This was
+one software-restart test, not a full power cycle or proof of the complete
+30-second recovery target.
+
+Native tests cover longer and fragmented status frames, correction framing,
+RTC-driven schedule changes without a connected client, invalid RTC behavior,
+and a next transition at midnight. The bench had no valid retained schedule,
+so RTC-driven switching and next-transition display were not verified on the
+boards. The eight-hour soak, ten power-recovery cycles, physical relay and pump
+operation, and electrical safety remain unverified. Do not connect or
+energize the pump based on these results.
+
+#### Issue 15 retained-schedule bench test, 2026-12-28
+
+On the pump-free bench, temporary Opta firmware installed a one-minute
+schedule after verifying that its entire flash sector was blank. The GIGA
+reported the relay command changing from `OFF` to `ON` and back to `OFF`,
+with the expected next transition dates and times.
+
+The retained schedule and trusted clock recovered after ten full Opta power
+cycles. In nine monitored cycles, the GIGA returned to `Live` with `OFF`,
+no recovery fault, a trusted clock, and the expected retained transition.
+The first cycle's stale duration was not measured.
+
+For the nine monitored cycles, the reported `Stale`-to-`Live` interval was
+26.4–39.5 seconds: one met the monitor's 30-second limit and eight exceeded
+it. These intervals include time when the Opta was intentionally powered off;
+the monitor did not independently measure the time from power restoration
+to `Live`. The 30-second recovery target is therefore not established by
+these measurements.
+
+After testing, the temporary firmware erased and verified the test sector as
+blank. Normal Opta firmware was restored, and the GIGA reported `Live`, `OFF`,
+an unavailable persisted schedule, and no scheduled transition.
+
+The eight-hour soak was not run. Relay-command status does not establish
+physical relay or pump operation, and these tests do not establish electrical
+safety. Do not connect or energize the pump based on these results.
 
 ### Installed-system commissioning
 

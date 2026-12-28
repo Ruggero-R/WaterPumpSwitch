@@ -808,7 +808,11 @@ NextScheduleTransition findNextScheduleTransition(
             return next;
         }
         if (clock.minute_of_day < request.end_minute) {
-            transition.minute_of_day = request.end_minute;
+            if (request.end_minute == 1440) {
+                advanceLocalCalendar(transition, 1);
+            } else {
+                transition.minute_of_day = request.end_minute;
+            }
             next.has_transition = true;
             next.clock = transition;
             next.relay_command = RelayCommand::off;

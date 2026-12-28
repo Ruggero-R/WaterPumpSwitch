@@ -111,9 +111,7 @@ void loadRetainedClock() {
     };
     if (validateClockTrust(clock, record.clock, true) ==
         ClockTrustStatus::trusted) {
-        confirmed_clock = clock;
         trusted_clock = record.clock;
-        clock_confirmed = true;
     }
 }
 
@@ -206,6 +204,41 @@ void reevaluateConfirmedClock() {
     }
 }
 
+void refreshClockFromRtc() {
+    if (!trusted_clock.owner_confirmed) {
+        return;
+    }
+
+    const time_t now = time(NULL);
+    const tm* calendar = localtime(&now);
+    if (calendar == NULL) {
+        clock_confirmed = false;
+        if (retained_schedule.configured) {
+            opta_recovery_fault = RecoveryFaultStatus::clock_unavailable;
+        }
+        return;
+    }
+    const CalendarClock current = {
+        static_cast<uint16_t>(calendar->tm_year + 1900),
+        static_cast<uint8_t>(calendar->tm_mon + 1),
+        static_cast<uint8_t>(calendar->tm_mday),
+        static_cast<uint8_t>(calendar->tm_wday),
+        static_cast<uint16_t>(calendar->tm_hour * 60 + calendar->tm_min)
+    };
+    if (validateClockTrust(current, trusted_clock, false) !=
+        ClockTrustStatus::trusted) {
+        clock_confirmed = false;
+        if (retained_schedule.configured) {
+            opta_recovery_fault = RecoveryFaultStatus::invalid_clock;
+        }
+        return;
+    }
+
+    confirmed_clock = current;
+    clock_confirmed = true;
+    reevaluateConfirmedClock();
+}
+
 }
 
 void setup() {
@@ -214,18 +247,6 @@ void setup() {
     loadRetainedScheduleSlots();
     loadRetainedClock();
 #endif
-    const time_t now = time(NULL);
-    const tm* calendar = localtime(&now);
-    if (calendar != NULL && !clock_confirmed) {
-        confirmed_clock = {
-            static_cast<uint16_t>(calendar->tm_year + 1900),
-            static_cast<uint8_t>(calendar->tm_mon + 1),
-            static_cast<uint8_t>(calendar->tm_mday),
-            static_cast<uint8_t>(calendar->tm_wday),
-            static_cast<uint16_t>(calendar->tm_hour * 60 +
-                                  calendar->tm_min)
-        };
-    }
     if (!recoverRetainedSchedule(retained_slots, retained_schedule)) {
         opta_recovery_fault =
             RecoveryFaultStatus::persisted_state_unavailable;
@@ -233,7 +254,8 @@ void setup() {
         opta_recovery_fault = RecoveryFaultStatus::clock_unavailable;
     }
     opta_relay_command = RelayCommand::off;
-    reevaluateConfirmedClock();
+    clock_confirmed = false;
+    refreshClockFromRtc();
     WiFi.config(network::opta_address, network::opta_netmask, network::opta_address);
     if (WiFi.beginAP(SECRET_SSID, SECRET_PASS) != WL_AP_LISTENING) {
         Serial.println("Failed to start Opta Wi-Fi access point");
@@ -243,6 +265,7 @@ void setup() {
 }
 
 void loop() {
+    refreshClockFromRtc();
     if (!status_client.connected()) {
         status_client = status_server.accept();
         if (!status_client.connected()) {
