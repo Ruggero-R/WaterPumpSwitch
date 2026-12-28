@@ -25,7 +25,68 @@ extern "C" void tearDown(void) {}
 
 namespace {
 
+ScheduleState scheduleWithPeriod(
+    uint8_t weekday,
+    uint16_t start_minute,
+    uint16_t end_minute) {
+    ScheduleState schedule;
+    ScheduleRequest request = {};
+    request.weekday = weekday;
+    request.period_count = 1;
+    request.periods[0] = {start_minute, end_minute};
+    submitScheduleRequest(schedule, request);
+    return schedule;
+}
+
+LegacyRetainedScheduleSlot legacySlot(
+    uint32_t sequence,
+    uint8_t weekday,
+    uint16_t start_minute,
+    uint16_t end_minute) {
+    LegacyRetainedScheduleSlot slot = {};
+    slot.sequence = sequence;
+    slot.format_version = 1;
+    slot.schedule = {weekday, start_minute, end_minute};
+    slot.occupied = 1;
+    uint32_t checksum = 2166136261u;
+    const uint32_t values[] = {
+        slot.sequence,
+        slot.format_version,
+        slot.schedule.weekday,
+        slot.schedule.start_minute,
+        slot.schedule.end_minute
+    };
+    for (uint8_t index = 0; index < 5; ++index) {
+        for (uint8_t byte = 0; byte < 4; ++byte) {
+            checksum ^= (values[index] >> (byte * 8)) & 0xff;
+            checksum *= 16777619u;
+        }
+    }
+    slot.checksum = checksum;
+    return slot;
+}
+
+void resetOptaState() {
+    fakeNetwork = FakeNetwork();
+    fake_rtc_time = 0;
+    retained_slots[0] = {};
+    retained_slots[1] = {};
+    retained_schedule = ScheduleState();
+    confirmed_clock = {0, 0, 0, 0, 0};
+    trusted_clock = {false, 0, 0, 0, 0, 0};
+    clock_confirmed = false;
+    retained_clock_storage_ready = true;
+    schedule_migrated_from_legacy = false;
+    migrated_legacy_schedule = ScheduleState();
+    migrated_legacy_sequence = 0;
+    opta_relay_command = RelayCommand::off;
+    opta_recovery_fault = RecoveryFaultStatus::persisted_state_unavailable;
+    request_length = 0;
+    request_overflow = false;
+}
+
 void testStartsAccessPointAtStaticAddress() {
+    resetOptaState();
     setup();
 
     TEST_ASSERT_EQUAL_STRING("192.168.4.1", fakeNetwork.configured_address.c_str());
@@ -78,6 +139,7 @@ void testStartsAccessPointAtStaticAddress() {
 }
 
 void testOwnerClockCorrectionReturnsAppliedOrRejected() {
+    resetOptaState();
     setup();
     fakeNetwork.incoming_client = true;
     fakeNetwork.now_ms = 100;
@@ -101,8 +163,9 @@ void testOwnerClockCorrectionReturnsAppliedOrRejected() {
 }
 
 void testScheduleTracksRtcWithoutConnectedClient() {
-    fakeNetwork = FakeNetwork();
-    retained_slots[0] = makeRetainedScheduleSlot(1, {1, 600, 602});
+    resetOptaState();
+    retained_slots[0] =
+        makeRetainedScheduleSlot(1, scheduleWithPeriod(1, 600, 602));
     setup();
 
     fakeNetwork.incoming_client = true;
@@ -178,8 +241,9 @@ void testScheduleTracksRtcWithoutConnectedClient() {
 }
 
 void testNextTransitionAtMidnightUsesNextDate() {
-    fakeNetwork = FakeNetwork();
-    retained_slots[0] = makeRetainedScheduleSlot(1, {1, 1380, 1440});
+    resetOptaState();
+    retained_slots[0] =
+        makeRetainedScheduleSlot(1, scheduleWithPeriod(1, 1380, 1440));
     setup();
 
     fakeNetwork.incoming_client = true;
@@ -204,6 +268,121 @@ void testNextTransitionAtMidnightUsesNextDate() {
         fakeNetwork.request.find("\"next_relay\":\"OFF\""));
 }
 
+void testScheduleEditCopyAndRejectAreAcknowledgedEndToEnd() {
+    resetOptaState();
+    setup();
+    fakeNetwork.incoming_client = true;
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"confirm_time\",\"year\":2026,"
+        "\"month\":12,\"day\":28,\"weekday\":1,\"minute\":600}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"confirm_time_ack\",\"result\":\"APPLIED\"}",
+        fakeNetwork.request.c_str());
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"schedule_edit\",\"weekday\":1,"
+        "\"periods\":[[\"09:00\",\"10:30\"],[\"10:00\",\"11:00\"],"
+        "[\"09:00\",\"10:30\"]]}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"APPLIED\"}",
+        fakeNetwork.request.c_str());
+    TEST_ASSERT_EQUAL_UINT8(2, retained_schedule.weekdays[1].period_count);
+    TEST_ASSERT_EQUAL_INT(RelayCommand::on, opta_relay_command);
+
+    fakeNetwork.response = "{\"v\":2,\"type\":\"get_status\"}\n";
+    loop();
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fakeNetwork.request.find("\"next_minute\":660"));
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"schedule_copy\",\"source_weekday\":1,"
+        "\"target_weekdays\":[2,3]}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"APPLIED\"}",
+        fakeNetwork.request.c_str());
+    TEST_ASSERT_EQUAL_UINT8(2, retained_schedule.weekdays[2].period_count);
+    TEST_ASSERT_EQUAL_UINT8(2, retained_schedule.weekdays[3].period_count);
+    const uint32_t previous_slot_checksum = retained_slots[0].checksum;
+    const uint32_t accepted_slot_checksum = retained_slots[1].checksum;
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"schedule_edit\",\"weekday\":1,"
+        "\"periods\":[[\"10:00\",\"10:00\"]]}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"REJECTED\"}",
+        fakeNetwork.request.c_str());
+    TEST_ASSERT_EQUAL_UINT8(2, retained_schedule.weekdays[1].period_count);
+    TEST_ASSERT_EQUAL_UINT16(
+        540, retained_schedule.weekdays[1].periods[0].start_minute);
+    TEST_ASSERT_EQUAL_INT(RelayCommand::on, opta_relay_command);
+    TEST_ASSERT_EQUAL_UINT32(
+        previous_slot_checksum, retained_slots[0].checksum);
+    TEST_ASSERT_EQUAL_UINT32(
+        accepted_slot_checksum, retained_slots[1].checksum);
+
+    ScheduleState recovered;
+    TEST_ASSERT_TRUE(recoverRetainedSchedule(retained_slots, recovered));
+    TEST_ASSERT_EQUAL_UINT8(2, recovered.weekdays[3].period_count);
+}
+
+void testLegacyRetainedScheduleMigratesWithoutChangingItsMeaning() {
+    LegacyRetainedScheduleSlot old_slots[2] = {
+        legacySlot(4, 6, 1380, 1440),
+        legacySlot(5, 1, 480, 540)
+    };
+    old_slots[1].checksum ^= 1;
+    RetainedScheduleSlot migrated[2] = {};
+    TEST_ASSERT_TRUE(migrateLegacyScheduleSlots(old_slots, migrated));
+
+    ScheduleState recovered;
+    TEST_ASSERT_TRUE(recoverRetainedSchedule(migrated, recovered));
+    TEST_ASSERT_EQUAL_UINT8(1, recovered.weekdays[6].period_count);
+    TEST_ASSERT_EQUAL_UINT16(
+        1380, recovered.weekdays[6].periods[0].start_minute);
+    TEST_ASSERT_EQUAL_UINT16(
+        1440, recovered.weekdays[6].periods[0].end_minute);
+
+    old_slots[0] = legacySlot(4, 6, 700, 700);
+    TEST_ASSERT_FALSE(migrateLegacyScheduleSlots(old_slots, migrated));
+}
+
+void testScheduleReplacementPreparesInactiveSlotAndPreservesLegacyCopy() {
+    resetOptaState();
+    retained_slots[0] =
+        makeRetainedScheduleSlot(10, scheduleWithPeriod(1, 480, 540));
+    retained_slots[1] =
+        makeRetainedScheduleSlot(9, scheduleWithPeriod(2, 600, 660));
+    const uint32_t previous_checksum = retained_slots[0].checksum;
+
+    RetainedScheduleSlot replacement = {};
+    uint8_t target_index = 0;
+    TEST_ASSERT_TRUE(prepareRetainedScheduleSlot(
+        scheduleWithPeriod(1, 500, 550), replacement, target_index));
+    TEST_ASSERT_EQUAL_UINT8(1, target_index);
+    TEST_ASSERT_EQUAL_UINT32(11, replacement.sequence);
+    TEST_ASSERT_EQUAL_UINT32(previous_checksum, retained_slots[0].checksum);
+
+    retained_slots[0] = {};
+    retained_slots[1] = {};
+    schedule_migrated_from_legacy = true;
+    migrated_legacy_sequence = 5;
+    retained_clock_storage_ready = false;
+    TEST_ASSERT_FALSE(prepareRetainedScheduleSlot(
+        scheduleWithPeriod(1, 500, 550), replacement, target_index));
+    TEST_ASSERT_TRUE(schedule_migrated_from_legacy);
+
+    retained_clock_storage_ready = true;
+    TEST_ASSERT_TRUE(prepareRetainedScheduleSlot(
+        scheduleWithPeriod(1, 500, 550), replacement, target_index));
+    TEST_ASSERT_EQUAL_UINT8(1, target_index);
+    TEST_ASSERT_EQUAL_UINT32(6, replacement.sequence);
+}
+
 }
 
 int main() {
@@ -212,5 +391,8 @@ int main() {
     RUN_TEST(testOwnerClockCorrectionReturnsAppliedOrRejected);
     RUN_TEST(testScheduleTracksRtcWithoutConnectedClient);
     RUN_TEST(testNextTransitionAtMidnightUsesNextDate);
+    RUN_TEST(testScheduleEditCopyAndRejectAreAcknowledgedEndToEnd);
+    RUN_TEST(testLegacyRetainedScheduleMigratesWithoutChangingItsMeaning);
+    RUN_TEST(testScheduleReplacementPreparesInactiveSlotAndPreservesLegacyCopy);
     return UNITY_END();
 }

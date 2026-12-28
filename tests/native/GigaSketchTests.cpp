@@ -209,11 +209,43 @@ void testOwnerCanSendConfirmedTimeThroughGiga() {
         fakeNetwork.serial_output.find("Failed to send serial request"));
 }
 
+void testOwnerCanEditScheduleAndSeeOptaAcknowledgement() {
+    fakeNetwork = FakeNetwork();
+    setup();
+    fakeNetwork.now_ms = 1000;
+    fakeNetwork.access_point_available = true;
+    fakeNetwork.wifi_status = WL_CONNECTED;
+    fakeNetwork.tcp_connected = true;
+    fakeNetwork.serial_input =
+        "{\"v\":2,\"type\":\"schedule_edit\",\"weekday\":1,"
+        "\"periods\":[[\"08:00\",\"09:00\"]]}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"schedule_edit\",\"weekday\":1,"
+        "\"periods\":[[\"08:00\",\"09:00\"]]}\n",
+        fakeNetwork.request.c_str());
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"APPLIED\"}\n";
+    loop();
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fakeNetwork.serial_output.find("Weekly schedule: Applied"));
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"REJECTED\"}\n";
+    loop();
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fakeNetwork.serial_output.find("Weekly schedule: Rejected"));
+}
+
 }
 
 int main() {
     UNITY_BEGIN();
     RUN_TEST(testReconnectsWifiAndWaitsForAcknowledgedStatus);
     RUN_TEST(testOwnerCanSendConfirmedTimeThroughGiga);
+    RUN_TEST(testOwnerCanEditScheduleAndSeeOptaAcknowledgement);
     return UNITY_END();
 }

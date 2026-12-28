@@ -7,6 +7,32 @@ unknown status is not pump-operation confirmation. The Opta access point uses
 the static address `192.168.4.1` and TCP port `8080`. After a wireless
 disconnect the GIGA retries the Wi-Fi and TCP connections with bounded backoff.
 
+The GIGA serial console accepts newline-terminated version-2 schedule requests.
+For example, replace Monday's complete period set with two periods:
+
+```json
+{"v":2,"type":"schedule_edit","weekday":1,"periods":[["08:00","09:00"],["21:00","23:00"]]}
+```
+
+Weekdays use `0` for Sunday through `6` for Saturday. Each weekday supports up
+to four unique periods; identical entries are deduplicated. A period includes
+its start and excludes its end. An end earlier than the start means the
+following weekday, including Sunday-to-Monday; equal start and end times are
+rejected. `24:00` is allowed as an end time. Overlapping periods request one
+continuous union. An empty `periods` array clears that weekday.
+
+Copy Monday's complete set to Tuesday and Wednesday explicitly:
+
+```json
+{"v":2,"type":"schedule_copy","source_weekday":1,"target_weekdays":[2,3]}
+```
+
+The GIGA forwards requests to the Opta and reports `Applied` or `Rejected`
+only after a `schedule_ack` response. The Opta validates the complete edit,
+retains it, applies it, and reevaluates the current relay command before
+acknowledging. This is a serial JSON workflow, not a Display Shield
+touchscreen editor.
+
 An owner-confirmed local wall-clock correction is sent as a version-2
 `confirm_time` frame. The GIGA reports `Applied` only after an Opta
 `confirm_time_ack` response, `Rejected` for a rejected correction, or
@@ -98,13 +124,10 @@ The shared library keeps control decisions in
 `libraries/WaterPumpControl/src/control` and thin board boundaries in
 `libraries/WaterPumpControl/src/boards`. The Opta sketch hosts the direct-Wi-Fi
 TCP status server; the GIGA sketch is the TCP client and polls status once per
-second. Neither sketch uses communication to change a schedule or issue a
-relay-control command.
-The current core supports a single same-day interval; multiple periods,
-overnight/week-wrap behavior, and DST handling remain deferred with the full
-scheduler. Each decision also exposes pump-operation confirmation separately
-from its relay command and remains `unconfirmed`; the core cannot prove that a
-command operated the pump.
+second. Schedule requests use that same direct link; communication is not
+required for the Opta's local schedule evaluation. Each decision exposes
+pump-operation confirmation separately from its relay command and remains
+`unconfirmed`; the core cannot prove that a command operated the pump.
 
 Run the host-native Unity tests from the repository root:
 

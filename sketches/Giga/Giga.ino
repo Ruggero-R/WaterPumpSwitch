@@ -29,7 +29,7 @@ CommunicationStatus displayed_status = CommunicationStatus::unknown;
 char response_frame[256];
 size_t response_length = 0;
 bool response_overflow = false;
-char serial_frame[129];
+char serial_frame[257];
 size_t serial_length = 0;
 bool serial_overflow = false;
 StatusSnapshot giga_status_snapshot = {
@@ -262,6 +262,18 @@ void loop() {
                 is_correction_ack = true;
                 printGigaStatus(
                     refreshGigaStatus(giga_status, millis()));
+            } else {
+                ScheduleRequestResult schedule_result =
+                    ScheduleRequestResult::unconfirmed;
+                if (!response_overflow &&
+                    parseScheduleRequestAckV2(
+                        response_frame, response_length, schedule_result)) {
+                    Serial.print("Weekly schedule: ");
+                    Serial.println(
+                        schedule_result == ScheduleRequestResult::applied
+                            ? "Applied"
+                            : "Rejected");
+                }
             }
             if (!is_correction_ack) {
                 StatusSnapshot snapshot = {

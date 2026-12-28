@@ -74,20 +74,38 @@ enum class OverrideMode : uint8_t {
     force_on
 };
 
-struct ScheduleRequest {
-    uint8_t weekday;
+struct SchedulePeriod {
     uint16_t start_minute;
     uint16_t end_minute;
 };
 
-const uint16_t retained_schedule_format_version = 1;
+const uint8_t max_periods_per_weekday = 4;
+const uint16_t retained_schedule_format_version = 2;
+
+struct ScheduleRequest {
+    uint8_t weekday;
+    uint8_t period_count;
+    SchedulePeriod periods[max_periods_per_weekday];
+};
+
+struct ScheduleDay {
+    uint8_t period_count;
+    SchedulePeriod periods[max_periods_per_weekday];
+};
+
+struct ScheduleState {
+    ScheduleState();
+
+    uint8_t configured;
+    ScheduleDay weekdays[7];
+};
 
 struct RetainedScheduleSlot {
     uint32_t sequence;
     uint16_t format_version;
-    ScheduleRequest schedule;
+    ScheduleState schedule;
     uint32_t checksum;
-    bool occupied;
+    uint8_t occupied;
 };
 
 struct TrustedClockState {
@@ -105,17 +123,18 @@ enum class ClockTrustStatus : uint8_t {
     regressed
 };
 
-struct ScheduleState {
-    ScheduleState();
-
-    bool configured;
-    ScheduleRequest accepted_request;
-};
-
 enum class ScheduleRequestStatus : uint8_t {
     accepted,
     rejected_invalid_weekday,
-    rejected_invalid_interval
+    rejected_invalid_interval,
+    rejected_too_many_periods,
+    rejected_invalid_targets
+};
+
+enum class ScheduleRequestResult : uint8_t {
+    unconfirmed,
+    applied,
+    rejected
 };
 
 enum class ClockStatus : uint8_t {
@@ -163,6 +182,17 @@ ScheduleRequestStatus submitScheduleRequest(
     ScheduleState& state,
     const ScheduleRequest& request);
 
+ScheduleRequestStatus copyScheduleWeekdays(
+    ScheduleState& state,
+    uint8_t source_weekday,
+    const uint8_t* target_weekdays,
+    uint8_t target_count);
+
+bool parseScheduleRequestAckV2(
+    const char* frame,
+    uint16_t length,
+    ScheduleRequestResult& result);
+
 Decision evaluate(const DecisionContext& context);
 
 bool parseStatusResponse(
@@ -209,7 +239,7 @@ uint32_t reconnectBackoffMs(uint8_t consecutive_failures);
 
 RetainedScheduleSlot makeRetainedScheduleSlot(
     uint32_t sequence,
-    const ScheduleRequest& schedule);
+    const ScheduleState& schedule);
 
 bool recoverRetainedSchedule(
     const RetainedScheduleSlot slots[2],

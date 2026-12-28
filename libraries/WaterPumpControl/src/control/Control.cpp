@@ -33,10 +33,71 @@ void advanceLocalCalendar(CalendarClock& clock, uint8_t days) {
     clock.minute_of_day = 0;
 }
 
-bool isValidScheduleRequest(const ScheduleRequest& request) {
-    return request.weekday <= 6 &&
-           request.start_minute < request.end_minute &&
-           request.end_minute <= 1440;
+bool isValidPeriod(const SchedulePeriod& period) {
+    return period.start_minute < 1440 &&
+           period.end_minute <= 1440 &&
+           period.start_minute != period.end_minute &&
+           !(period.start_minute == 0 && period.end_minute == 1440);
+}
+
+bool isValidSchedule(const ScheduleState& schedule) {
+    if (schedule.configured > 1) {
+        return false;
+    }
+    for (uint8_t weekday = 0; weekday < 7; ++weekday) {
+        const ScheduleDay& day = schedule.weekdays[weekday];
+        if (day.period_count > max_periods_per_weekday) {
+            return false;
+        }
+        for (uint8_t index = 0; index < day.period_count; ++index) {
+            if (!isValidPeriod(day.periods[index])) {
+                return false;
+            }
+            for (uint8_t other = 0; other < index; ++other) {
+                if (day.periods[index].start_minute ==
+                        day.periods[other].start_minute &&
+                    day.periods[index].end_minute ==
+                        day.periods[other].end_minute) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+bool isPeriodActive(
+    const SchedulePeriod& period,
+    uint8_t start_weekday,
+    uint8_t weekday,
+    uint16_t minute_of_day) {
+    if (period.end_minute > period.start_minute) {
+        return weekday == start_weekday &&
+               minute_of_day >= period.start_minute &&
+               minute_of_day < period.end_minute;
+    }
+    const uint8_t end_weekday =
+        static_cast<uint8_t>((start_weekday + 1) % 7);
+    return (weekday == start_weekday &&
+            minute_of_day >= period.start_minute) ||
+           (weekday == end_weekday &&
+            minute_of_day < period.end_minute);
+}
+
+bool isScheduleActive(
+    const ScheduleState& schedule,
+    uint8_t weekday,
+    uint16_t minute_of_day) {
+    for (uint8_t start_day = 0; start_day < 7; ++start_day) {
+        const ScheduleDay& day = schedule.weekdays[start_day];
+        for (uint8_t index = 0; index < day.period_count; ++index) {
+            if (isPeriodActive(
+                    day.periods[index], start_day, weekday, minute_of_day)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 Decision makeDecision(DecisionStatus status, RelayCommand command) {
@@ -55,7 +116,7 @@ Decision failOff(DecisionStatus status) {
 }
 
 ScheduleState::ScheduleState()
-    : configured(false), accepted_request{0, 0, 0} {}
+    : configured(false), weekdays{} {}
 
 GigaStatusState::GigaStatusState()
     : status(CommunicationStatus::unknown),
@@ -74,13 +135,79 @@ ScheduleRequestStatus submitScheduleRequest(
         return ScheduleRequestStatus::rejected_invalid_weekday;
     }
 
-    if (request.start_minute >= request.end_minute ||
-        request.end_minute > 1440) {
-        return ScheduleRequestStatus::rejected_invalid_interval;
+    if (request.period_count > max_periods_per_weekday) {
+        return ScheduleRequestStatus::rejected_too_many_periods;
     }
 
+    ScheduleDay replacement = {};
+    for (uint8_t index = 0; index < request.period_count; ++index) {
+        const SchedulePeriod& period = request.periods[index];
+        if (!isValidPeriod(period)) {
+            return ScheduleRequestStatus::rejected_invalid_interval;
+        }
+        bool duplicate = false;
+        for (uint8_t previous = 0;
+             previous < replacement.period_count;
+             ++previous) {
+            if (replacement.periods[previous].start_minute ==
+                    period.start_minute &&
+                replacement.periods[previous].end_minute ==
+                    period.end_minute) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (!duplicate) {
+            replacement.periods[replacement.period_count++] = period;
+        }
+    }
+    for (uint8_t index = 1; index < replacement.period_count; ++index) {
+        const SchedulePeriod period = replacement.periods[index];
+        uint8_t position = index;
+        while (position > 0 &&
+               (replacement.periods[position - 1].start_minute >
+                    period.start_minute ||
+                (replacement.periods[position - 1].start_minute ==
+                     period.start_minute &&
+                 replacement.periods[position - 1].end_minute >
+                     period.end_minute))) {
+            replacement.periods[position] = replacement.periods[position - 1];
+            --position;
+        }
+        replacement.periods[position] = period;
+    }
+
+    state.weekdays[request.weekday] = replacement;
     state.configured = true;
-    state.accepted_request = request;
+    return ScheduleRequestStatus::accepted;
+}
+
+ScheduleRequestStatus copyScheduleWeekdays(
+    ScheduleState& state,
+    uint8_t source_weekday,
+    const uint8_t* target_weekdays,
+    uint8_t target_count) {
+    if (source_weekday > 6) {
+        return ScheduleRequestStatus::rejected_invalid_weekday;
+    }
+    if (target_weekdays == nullptr ||
+        target_count == 0 ||
+        target_count > 7) {
+        return ScheduleRequestStatus::rejected_invalid_targets;
+    }
+    for (uint8_t index = 0; index < target_count; ++index) {
+        if (target_weekdays[index] > 6) {
+            return ScheduleRequestStatus::rejected_invalid_weekday;
+        }
+    }
+
+    ScheduleState replacement = state;
+    for (uint8_t index = 0; index < target_count; ++index) {
+        replacement.weekdays[target_weekdays[index]] =
+            state.weekdays[source_weekday];
+    }
+    replacement.configured = true;
+    state = replacement;
     return ScheduleRequestStatus::accepted;
 }
 
@@ -98,7 +225,7 @@ Decision evaluate(const DecisionContext& context) {
     }
 
     if (context.schedule.configured &&
-        !isValidScheduleRequest(context.schedule.accepted_request)) {
+        !isValidSchedule(context.schedule)) {
         return failOff(DecisionStatus::invalid_persisted_schedule);
     }
 
@@ -114,15 +241,14 @@ Decision evaluate(const DecisionContext& context) {
         return makeDecision(DecisionStatus::ready, RelayCommand::off);
     }
 
-    const ScheduleRequest& schedule = context.schedule.accepted_request;
-    const bool active =
-        context.clock.weekday == schedule.weekday &&
-        context.clock.minute_of_day >= schedule.start_minute &&
-        context.clock.minute_of_day < schedule.end_minute;
-
     return makeDecision(
         DecisionStatus::ready,
-        active ? RelayCommand::on : RelayCommand::off);
+        isScheduleActive(
+            context.schedule,
+            context.clock.weekday,
+            context.clock.minute_of_day)
+            ? RelayCommand::on
+            : RelayCommand::off);
 }
 
 bool parseStatusResponse(
@@ -649,6 +775,33 @@ bool parseClockCorrectionResponseV2(
     return true;
 }
 
+bool parseScheduleRequestAckV2(
+    const char* frame,
+    uint16_t length,
+    ScheduleRequestResult& result) {
+    if (frame == nullptr || length == 0) {
+        return false;
+    }
+
+    std::string response(frame, length);
+    while (!response.empty() &&
+           (response[response.size() - 1] == '\n' ||
+            response[response.size() - 1] == '\r')) {
+        response.erase(response.size() - 1);
+    }
+    if (response ==
+        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"APPLIED\"}") {
+        result = ScheduleRequestResult::applied;
+        return true;
+    }
+    if (response ==
+        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"REJECTED\"}") {
+        result = ScheduleRequestResult::rejected;
+        return true;
+    }
+    return false;
+}
+
 void submitGigaClockCorrection(
     GigaClockCorrectionState& state,
     uint32_t elapsed_ms) {
@@ -674,21 +827,28 @@ void acknowledgeGigaClockCorrection(
 
 RetainedScheduleSlot makeRetainedScheduleSlot(
     uint32_t sequence,
-    const ScheduleRequest& schedule) {
+    const ScheduleState& schedule) {
     RetainedScheduleSlot slot = {sequence, retained_schedule_format_version,
                                  schedule, 0, true};
     uint32_t checksum = 2166136261u;
-    const uint32_t values[] = {
-        sequence,
-        retained_schedule_format_version,
-        schedule.weekday,
-        schedule.start_minute,
-        schedule.end_minute
-    };
-    for (uint8_t index = 0; index < 5; ++index) {
+    const auto checksumValue = [&checksum](uint32_t value) {
         for (uint8_t byte = 0; byte < 4; ++byte) {
-            checksum ^= (values[index] >> (byte * 8)) & 0xff;
+            checksum ^= (value >> (byte * 8)) & 0xff;
             checksum *= 16777619u;
+        }
+    };
+    checksumValue(sequence);
+    checksumValue(retained_schedule_format_version);
+    checksumValue(schedule.configured);
+    for (uint8_t weekday = 0; weekday < 7; ++weekday) {
+        const ScheduleDay& day = schedule.weekdays[weekday];
+        checksumValue(day.period_count);
+        for (uint8_t index = 0;
+             index < day.period_count &&
+             index < max_periods_per_weekday;
+             ++index) {
+            checksumValue(day.periods[index].start_minute);
+            checksumValue(day.periods[index].end_minute);
         }
     }
     slot.checksum = checksum;
@@ -704,12 +864,11 @@ bool recoverRetainedSchedule(
         const RetainedScheduleSlot& slot = slots[index];
         const RetainedScheduleSlot calculated =
             makeRetainedScheduleSlot(slot.sequence, slot.schedule);
-        if (!slot.occupied ||
+        if (slot.occupied != 1 ||
             slot.format_version != retained_schedule_format_version ||
             slot.checksum != calculated.checksum ||
-            slot.schedule.weekday > 6 ||
-            slot.schedule.start_minute >= slot.schedule.end_minute ||
-            slot.schedule.end_minute > 1440) {
+            slot.schedule.configured != 1 ||
+            !isValidSchedule(slot.schedule)) {
             continue;
         }
         if (newest_index < 0 || slot.sequence > newest_sequence) {
@@ -721,8 +880,7 @@ bool recoverRetainedSchedule(
         schedule = ScheduleState();
         return false;
     }
-    schedule.configured = true;
-    schedule.accepted_request = slots[newest_index].schedule;
+    schedule = slots[newest_index].schedule;
     return true;
 }
 
@@ -791,45 +949,70 @@ NextScheduleTransition findNextScheduleTransition(
     };
     if (!schedule.configured ||
         !isValidCalendarDate(clock) ||
-        !isValidScheduleRequest(schedule.accepted_request)) {
+        !isValidSchedule(schedule)) {
         return next;
     }
 
-    const ScheduleRequest& request = schedule.accepted_request;
-    CalendarClock transition = clock;
-    transition.minute_of_day = 0;
+    const uint16_t week_minute =
+        static_cast<uint16_t>(clock.weekday * 1440 + clock.minute_of_day);
+    const uint16_t week_length = 7 * 1440;
+    uint16_t best_delta = week_length + 1;
+    RelayCommand best_command = RelayCommand::off;
 
-    if (clock.weekday == request.weekday) {
-        if (clock.minute_of_day < request.start_minute) {
-            transition.minute_of_day = request.start_minute;
-            next.has_transition = true;
-            next.clock = transition;
-            next.relay_command = RelayCommand::on;
-            return next;
-        }
-        if (clock.minute_of_day < request.end_minute) {
-            if (request.end_minute == 1440) {
-                advanceLocalCalendar(transition, 1);
-            } else {
-                transition.minute_of_day = request.end_minute;
+    for (uint8_t weekday = 0; weekday < 7; ++weekday) {
+        const ScheduleDay& day = schedule.weekdays[weekday];
+        for (uint8_t index = 0; index < day.period_count; ++index) {
+            const SchedulePeriod& period = day.periods[index];
+            uint16_t boundaries[2] = {
+                static_cast<uint16_t>(weekday * 1440 + period.start_minute),
+                static_cast<uint16_t>(
+                    weekday * 1440 +
+                    (period.end_minute < period.start_minute
+                         ? period.end_minute + 1440
+                         : period.end_minute))
+            };
+            for (uint8_t boundary_index = 0;
+                 boundary_index < 2;
+                 ++boundary_index) {
+                const uint16_t boundary =
+                    static_cast<uint16_t>(boundaries[boundary_index] % week_length);
+                uint16_t delta = static_cast<uint16_t>(
+                    (boundary + week_length - week_minute) % week_length);
+                if (delta == 0) {
+                    delta = week_length;
+                }
+                if (delta >= best_delta) {
+                    continue;
+                }
+                const uint16_t before = static_cast<uint16_t>(
+                    (boundary + week_length - 1) % week_length);
+                const bool active_before = isScheduleActive(
+                    schedule, before / 1440, before % 1440);
+                const bool active_at = isScheduleActive(
+                    schedule, boundary / 1440, boundary % 1440);
+                if (active_before != active_at) {
+                    best_delta = delta;
+                    best_command = active_at
+                        ? RelayCommand::on
+                        : RelayCommand::off;
+                }
             }
-            next.has_transition = true;
-            next.clock = transition;
-            next.relay_command = RelayCommand::off;
-            return next;
         }
     }
 
-    uint8_t days = static_cast<uint8_t>(
-        (request.weekday + 7 - clock.weekday) % 7);
-    if (days == 0) {
-        days = 7;
+    if (best_delta > week_length) {
+        return next;
     }
+    CalendarClock transition = clock;
+    const uint16_t transition_minute =
+        static_cast<uint16_t>(clock.minute_of_day + best_delta);
+    const uint8_t days =
+        static_cast<uint8_t>(transition_minute / 1440);
     advanceLocalCalendar(transition, days);
-    transition.minute_of_day = request.start_minute;
+    transition.minute_of_day = transition_minute % 1440;
     next.has_transition = true;
     next.clock = transition;
-    next.relay_command = RelayCommand::on;
+    next.relay_command = best_command;
     return next;
 }
 
