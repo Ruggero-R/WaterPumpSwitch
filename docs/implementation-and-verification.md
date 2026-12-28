@@ -130,6 +130,33 @@ return to Live automatically. This restart test did not verify physical relay
 or pump operation, a full power cycle, the eight-hour soak, or the remaining
 integration acceptance targets.
 
+### Issue 14 trusted retained-schedule recovery
+
+The Opta boot path starts OFF and restores only a valid retained schedule slot.
+Retained slots use a version and checksum; the newest valid of the two slots is
+selected, and corrupt, missing, unsupported, or invalid slots leave recovery
+faulted. Manual override state is not written to retained state.
+
+The Opta and GIGA use status protocol v2 for boot-recovery reporting:
+
+```json
+{"v":2,"relay_command":"OFF","fault":"CLOCK_UNAVAILABLE","pump_operation":"UNCONFIRMED"}
+```
+
+`relay_command`, `fault`, and `pump_operation` are independent fields. The
+available fault values distinguish missing persisted state, unavailable or
+invalid clock state, and invalid persisted schedule state. A confirmed local
+time request may use:
+
+```json
+{"v":2,"type":"confirm_time","year":2026,"month":12,"day":28,"weekday":2,"minute":550}
+```
+
+Native tests cover valid and corrupt retained slots, clock calendar/range and
+regression checks, explicit owner confirmation, v2 parsing, and sketch boot
+status. These tests do not prove RTC hardware behavior or EEPROM wear,
+retention across real power loss, or owner-console wiring.
+
 ### Installed-system commissioning
 
 Before energizing or accepting the installed system, all relevant safety
