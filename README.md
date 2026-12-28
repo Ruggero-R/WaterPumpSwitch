@@ -7,9 +7,17 @@ unknown status is not pump-operation confirmation. The Opta access point uses
 the static address `192.168.4.1` and TCP port `8080`. After a wireless
 disconnect the GIGA retries the Wi-Fi and TCP connections with bounded backoff.
 
-The current Opta sketch reports a placeholder `OFF` command: it is not yet
-connected to the control core, a schedule, or a physical relay. Do not treat
-the sketches as a working pump controller.
+An owner-confirmed local wall-clock correction is sent as a version-2
+`confirm_time` frame. The GIGA reports `Applied` only after an Opta
+`confirm_time_ack` response, `Rejected` for a rejected correction, or
+`Unconfirmed` after five seconds without an acknowledgement. It may later
+accept a late acknowledgement but never retries automatically. Status output
+also shows trusted/untrusted clock state and the next local ON/OFF transition
+or "No scheduled transition", without a countdown.
+
+The current Opta sketch is connected to the native control core and retained
+schedule data, but relay and pump hardware integration is not established.
+Do not treat the sketches as a working pump controller.
 
 ## Set up a computer
 

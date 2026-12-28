@@ -165,6 +165,38 @@ acknowledgement, and allow only owner-initiated retries. These tests do not
 prove RTC hardware behavior or EEPROM wear, retention across real power loss,
 or owner-console wiring.
 
+### Issue 15 Opta clock correction and next activity
+
+The GIGA can send an owner-confirmed local wall-clock correction using:
+
+```json
+{"v":2,"type":"confirm_time","year":2026,"month":12,"day":28,"weekday":2,"minute":550}
+```
+
+The Opta validates the requested calendar value and its relationship to the
+integrity-protected retained trusted time. It sends no acknowledgement until
+the accepted value has been stored and applied. The acknowledgement is
+`APPLIED` or `REJECTED` in a version-2 `confirm_time_ack` response:
+
+```json
+{"v":2,"type":"confirm_time_ack","result":"APPLIED"}
+```
+
+Status responses include `clock_status` and, when a trusted clock and schedule
+exist, the next schedule transition. Transition fields use the next local date,
+minute of day, weekday and target relay command:
+
+```json
+{"v":2,"relay_command":"OFF","fault":"NONE","pump_operation":"UNCONFIRMED","clock_status":"TRUSTED","next_present":true,"next_year":2026,"next_month":12,"next_day":28,"next_weekday":2,"next_minute":540,"next_relay":"ON"}
+```
+
+The GIGA displays `Applied` only after the Opta acknowledgement, `Rejected`
+after a rejection, or `Unconfirmed` five seconds after sending with no result.
+Late acknowledgements update the result but retries remain owner-initiated.
+The GIGA display uses the next local date and time plus `ON` or `OFF`; it does
+not display a countdown. It shows no scheduled transition when the trusted
+clock or schedule cannot produce one.
+
 ### Installed-system commissioning
 
 Before energizing or accepting the installed system, all relevant safety

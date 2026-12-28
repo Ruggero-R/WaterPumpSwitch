@@ -45,7 +45,7 @@ void testStartsAccessPointAtStaticAddress() {
     fakeNetwork.now_ms = 200;
     loop();
     TEST_ASSERT_EQUAL_STRING(
-        "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"PERSISTED_STATE_UNAVAILABLE\",\"pump_operation\":\"UNCONFIRMED\"}",
+        "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"PERSISTED_STATE_UNAVAILABLE\",\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"UNTRUSTED\",\"next_present\":false}",
         fakeNetwork.request.c_str());
 
     fakeNetwork.now_ms = 5199;
@@ -61,7 +61,30 @@ void testStartsAccessPointAtStaticAddress() {
     fakeNetwork.response = "{\"v\":2,\"type\":\"get_status\"}\n";
     loop();
     TEST_ASSERT_EQUAL_STRING(
-        "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"PERSISTED_STATE_UNAVAILABLE\",\"pump_operation\":\"UNCONFIRMED\"}",
+        "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"PERSISTED_STATE_UNAVAILABLE\",\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"UNTRUSTED\",\"next_present\":false}",
+        fakeNetwork.request.c_str());
+}
+
+void testOwnerClockCorrectionReturnsAppliedOrRejected() {
+    setup();
+    fakeNetwork.incoming_client = true;
+    fakeNetwork.now_ms = 100;
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"confirm_time\",\"year\":2026,"
+        "\"month\":12,\"day\":28,\"weekday\":2,\"minute\":550}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"confirm_time_ack\",\"result\":\"APPLIED\"}",
+        fakeNetwork.request.c_str());
+
+    fakeNetwork.incoming_client = true;
+    fakeNetwork.now_ms = 200;
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"confirm_time\",\"year\":2025,"
+        "\"month\":12,\"day\":28,\"weekday\":2,\"minute\":550}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"confirm_time_ack\",\"result\":\"REJECTED\"}",
         fakeNetwork.request.c_str());
 }
 
@@ -70,5 +93,6 @@ void testStartsAccessPointAtStaticAddress() {
 int main() {
     UNITY_BEGIN();
     RUN_TEST(testStartsAccessPointAtStaticAddress);
+    RUN_TEST(testOwnerClockCorrectionReturnsAppliedOrRejected);
     return UNITY_END();
 }
