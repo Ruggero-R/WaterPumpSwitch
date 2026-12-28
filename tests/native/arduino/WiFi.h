@@ -28,6 +28,7 @@ struct FakeNetwork {
     std::string request;
     std::string response;
     std::string serial_output;
+    std::string serial_input;
     std::string configured_address;
     std::string configured_netmask;
     std::string configured_gateway;
@@ -63,6 +64,7 @@ public:
     size_t length() const { return value_.length(); }
     bool operator!=(const char* value) const { return value_ != value; }
     bool operator==(const char* value) const { return value_ == value; }
+    const char* c_str() const { return value_.c_str(); }
 
     void toCharArray(char* output, size_t size) const {
         if (size == 0) return;
@@ -77,6 +79,13 @@ private:
 class FakeSerial {
 public:
     void begin(unsigned long) {}
+    int available() const { return fakeNetwork.serial_input.empty() ? 0 : 1; }
+    int read() {
+        if (fakeNetwork.serial_input.empty()) return -1;
+        const char value = fakeNetwork.serial_input.front();
+        fakeNetwork.serial_input.erase(0, 1);
+        return value;
+    }
     void print(const char* value) { fakeNetwork.serial_output += value; }
     void println(const char* value) {
         fakeNetwork.serial_output += value;

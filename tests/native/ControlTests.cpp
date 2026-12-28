@@ -212,6 +212,98 @@ void testCommunicationLossDoesNotChangeScheduleOrRelayDecision() {
     TEST_ASSERT_EQUAL_UINT16(600, schedule.accepted_request.end_minute);
 }
 
+void testRetainedScheduleRecoversNewestValidSlotOnly() {
+    RetainedScheduleSlot slots[2] = {
+        makeRetainedScheduleSlot(7, {2, 540, 600}),
+        makeRetainedScheduleSlot(9, {3, 700, 800})
+    };
+
+    ScheduleState schedule;
+    TEST_ASSERT_TRUE(recoverRetainedSchedule(slots, schedule));
+    TEST_ASSERT_EQUAL_UINT8(3, schedule.accepted_request.weekday);
+    TEST_ASSERT_EQUAL_UINT16(700, schedule.accepted_request.start_minute);
+    TEST_ASSERT_EQUAL_UINT16(800, schedule.accepted_request.end_minute);
+
+    slots[1].checksum ^= 1;
+    TEST_ASSERT_TRUE(recoverRetainedSchedule(slots, schedule));
+    TEST_ASSERT_EQUAL_UINT8(2, schedule.accepted_request.weekday);
+}
+
+void testRetainedScheduleRejectsMissingInvalidAndUnsupportedSlots() {
+    RetainedScheduleSlot slots[2] = {
+        makeRetainedScheduleSlot(4, {7, 100, 200}),
+        {}
+    };
+    ScheduleState schedule;
+
+    TEST_ASSERT_FALSE(recoverRetainedSchedule(slots, schedule));
+
+    slots[0] = makeRetainedScheduleSlot(4, {1, 100, 200});
+    slots[0].format_version = 0;
+    TEST_ASSERT_FALSE(recoverRetainedSchedule(slots, schedule));
+
+    slots[0] = makeRetainedScheduleSlot(4, {1, 100, 200});
+    slots[1] = makeRetainedScheduleSlot(5, {2, 700, 600});
+    TEST_ASSERT_TRUE(recoverRetainedSchedule(slots, schedule));
+    TEST_ASSERT_EQUAL_UINT8(1, schedule.accepted_request.weekday);
+}
+
+void testClockTrustRequiresPlausibleCalendarAndNoRegression() {
+    TrustedClockState trusted = {
+        true,
+        2026, 12, 28, 2, 600
+    };
+    TEST_ASSERT_EQUAL_INT(
+        ClockTrustStatus::trusted,
+        validateClockTrust(
+            {2026, 12, 28, 2, 601},
+            trusted,
+            false));
+
+    trusted.owner_confirmed = false;
+    TEST_ASSERT_EQUAL_INT(
+        ClockTrustStatus::invalid_calendar,
+        validateClockTrust(
+            {2025, 12, 31, 2, 600},
+            trusted,
+            false));
+    TEST_ASSERT_EQUAL_INT(
+        ClockTrustStatus::regressed,
+        validateClockTrust(
+            {2026, 12, 27, 2, 600},
+            trusted,
+            false));
+    TEST_ASSERT_EQUAL_INT(
+        ClockTrustStatus::trusted,
+        validateClockTrust(
+            {2026, 12, 27, 2, 600},
+            trusted,
+            true));
+}
+
+void testStatusProtocolV2KeepsFaultAndPumpConfirmationDistinct() {
+    StatusSnapshot status;
+    const char valid[] =
+        "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"CLOCK_UNAVAILABLE\","
+        "\"pump_operation\":\"UNCONFIRMED\"}\n";
+    TEST_ASSERT_TRUE(parseStatusResponseV2(
+        valid, sizeof(valid) - 1, status));
+    TEST_ASSERT_EQUAL_INT(RelayCommand::off, status.relay_command);
+    TEST_ASSERT_EQUAL_INT(
+        RecoveryFaultStatus::clock_unavailable,
+        status.fault);
+    TEST_ASSERT_EQUAL_INT(
+        PumpOperationConfirmation::unconfirmed,
+        status.pump_operation);
+
+    const char without_pump_confirmation[] =
+        "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"NONE\"}\n";
+    TEST_ASSERT_FALSE(parseStatusResponseV2(
+        without_pump_confirmation,
+        sizeof(without_pump_confirmation) - 1,
+        status));
+}
+
 }
 
 int main() {
@@ -227,5 +319,9 @@ int main() {
     RUN_TEST(testStatusBecomesStaleAndRecoversAfterValidResponse);
     RUN_TEST(testReconnectBackoffIsBoundedAtFiveSeconds);
     RUN_TEST(testCommunicationLossDoesNotChangeScheduleOrRelayDecision);
+    RUN_TEST(testRetainedScheduleRecoversNewestValidSlotOnly);
+    RUN_TEST(testRetainedScheduleRejectsMissingInvalidAndUnsupportedSlots);
+    RUN_TEST(testClockTrustRequiresPlausibleCalendarAndNoRegression);
+    RUN_TEST(testStatusProtocolV2KeepsFaultAndPumpConfirmationDistinct);
     return UNITY_END();
 }

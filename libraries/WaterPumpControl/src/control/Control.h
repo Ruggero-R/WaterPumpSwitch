@@ -20,6 +20,20 @@ enum class CommunicationStatus : uint8_t {
     stale
 };
 
+enum class RecoveryFaultStatus : uint8_t {
+    none,
+    persisted_state_unavailable,
+    clock_unavailable,
+    invalid_clock,
+    invalid_persisted_schedule
+};
+
+struct StatusSnapshot {
+    RelayCommand relay_command;
+    RecoveryFaultStatus fault;
+    PumpOperationConfirmation pump_operation;
+};
+
 enum class OverrideMode : uint8_t {
     none,
     force_off,
@@ -30,6 +44,39 @@ struct ScheduleRequest {
     uint8_t weekday;
     uint16_t start_minute;
     uint16_t end_minute;
+};
+
+const uint16_t retained_schedule_format_version = 1;
+
+struct RetainedScheduleSlot {
+    uint32_t sequence;
+    uint16_t format_version;
+    ScheduleRequest schedule;
+    uint32_t checksum;
+    bool occupied;
+};
+
+struct CalendarClock {
+    uint16_t year;
+    uint8_t month;
+    uint8_t day;
+    uint8_t weekday;
+    uint16_t minute_of_day;
+};
+
+struct TrustedClockState {
+    bool owner_confirmed;
+    uint16_t year;
+    uint8_t month;
+    uint8_t day;
+    uint8_t weekday;
+    uint16_t minute_of_day;
+};
+
+enum class ClockTrustStatus : uint8_t {
+    trusted,
+    invalid_calendar,
+    regressed
 };
 
 struct ScheduleState {
@@ -97,6 +144,11 @@ bool parseStatusResponse(
     uint16_t length,
     RelayCommand& command);
 
+bool parseStatusResponseV2(
+    const char* frame,
+    uint16_t length,
+    StatusSnapshot& status);
+
 void acknowledgeGigaStatus(
     GigaStatusState& state,
     RelayCommand command,
@@ -107,5 +159,18 @@ CommunicationStatus refreshGigaStatus(
     uint32_t elapsed_ms);
 
 uint32_t reconnectBackoffMs(uint8_t consecutive_failures);
+
+RetainedScheduleSlot makeRetainedScheduleSlot(
+    uint32_t sequence,
+    const ScheduleRequest& schedule);
+
+bool recoverRetainedSchedule(
+    const RetainedScheduleSlot slots[2],
+    ScheduleState& schedule);
+
+ClockTrustStatus validateClockTrust(
+    const CalendarClock& clock,
+    const TrustedClockState& trusted,
+    bool owner_confirmed);
 
 }

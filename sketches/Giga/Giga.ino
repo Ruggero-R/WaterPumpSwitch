@@ -13,7 +13,7 @@ const uint16_t status_port = 8080;
 const uint32_t poll_interval_ms = 1000;
 const uint32_t stale_after_ms = 5000;
 const uint32_t socket_timeout_ms = 25;
-const char status_request[] = "{\"v\":1,\"type\":\"get_status\"}\n";
+const char status_request[] = "{\"v\":2,\"type\":\"get_status\"}\n";
 
 IPAddress opta_address(network::opta_address);
 WiFiClient status_client;
@@ -27,6 +27,14 @@ CommunicationStatus displayed_status = CommunicationStatus::unknown;
 char response_frame[128];
 size_t response_length = 0;
 bool response_overflow = false;
+char serial_frame[128];
+size_t serial_length = 0;
+bool serial_overflow = false;
+StatusSnapshot giga_status_snapshot = {
+    RelayCommand::off,
+    RecoveryFaultStatus::none,
+    PumpOperationConfirmation::unconfirmed
+};
 
 void printGigaStatus(CommunicationStatus status) {
     Serial.print("Relay command: ");
@@ -46,6 +54,30 @@ void printGigaStatus(CommunicationStatus status) {
     } else {
         Serial.println("Unknown");
     }
+
+    Serial.print("Recovery fault: ");
+    if (giga_status_snapshot.fault ==
+        RecoveryFaultStatus::persisted_state_unavailable) {
+        Serial.println("Persisted schedule unavailable");
+    } else if (giga_status_snapshot.fault ==
+               RecoveryFaultStatus::clock_unavailable) {
+        Serial.println("Clock unavailable");
+    } else if (giga_status_snapshot.fault ==
+               RecoveryFaultStatus::invalid_clock) {
+        Serial.println("Invalid clock");
+    } else if (giga_status_snapshot.fault ==
+               RecoveryFaultStatus::invalid_persisted_schedule) {
+        Serial.println("Invalid persisted schedule");
+    } else {
+        Serial.println("None");
+    }
+
+    Serial.print("Pump-operation confirmation: ");
+    Serial.println(
+        giga_status_snapshot.pump_operation ==
+                PumpOperationConfirmation::confirmed_by_independent_evidence
+            ? "Confirmed"
+            : "Unconfirmed");
 }
 
 void scheduleReconnect(uint32_t now_ms) {
@@ -90,6 +122,30 @@ void setup() {
 
 void loop() {
     uint32_t now_ms = millis();
+    bool serial_confirm_sent = false;
+    while (Serial.available()) {
+        const int byte = Serial.read();
+        if (byte < 0) {
+            break;
+        }
+        if (byte == '\n') {
+            if (!serial_overflow) {
+                serial_frame[serial_length] = '\0';
+                if (status_client.connected()) {
+                    status_client.print(serial_frame);
+                    serial_confirm_sent = true;
+                }
+            }
+            serial_length = 0;
+            serial_overflow = false;
+        } else if (byte != '\r' && serial_length < sizeof(serial_frame) - 1) {
+            serial_frame[serial_length++] = static_cast<char>(byte);
+        } else if (byte == '\r') {
+            continue;
+        } else {
+            serial_overflow = true;
+        }
+    }
     CommunicationStatus status = refreshGigaStatus(giga_status, now_ms);
     if (status != displayed_status) {
         displayed_status = status;
@@ -101,7 +157,8 @@ void loop() {
             reconnectGiga(now_ms);
             now_ms = millis();
         }
-    } else if (now_ms - last_poll_ms >= poll_interval_ms &&
+    } else if (!serial_confirm_sent &&
+               now_ms - last_poll_ms >= poll_interval_ms &&
                (status != CommunicationStatus::live ||
                 now_ms - giga_status.last_valid_response_ms <
                     stale_after_ms - socket_timeout_ms)) {
@@ -119,11 +176,18 @@ void loop() {
             break;
         }
         if (byte == '\n') {
-            RelayCommand command = RelayCommand::off;
+            StatusSnapshot snapshot = {
+                RelayCommand::off,
+                RecoveryFaultStatus::none,
+                PumpOperationConfirmation::unconfirmed
+            };
             if (!response_overflow &&
-                parseStatusResponse(response_frame, response_length, command)) {
+                parseStatusResponseV2(
+                    response_frame, response_length, snapshot)) {
                 now_ms = millis();
-                acknowledgeGigaStatus(giga_status, command, now_ms);
+                giga_status_snapshot = snapshot;
+                acknowledgeGigaStatus(
+                    giga_status, snapshot.relay_command, now_ms);
                 last_connection_response_ms = now_ms;
                 reconnect_failures = 0;
                 reconnect_delay_ms = 0;

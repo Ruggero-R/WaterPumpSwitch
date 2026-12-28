@@ -1,0 +1,5 @@
+# Trusted retained-schedule recovery
+
+On boot, the Opta starts with the relay command OFF and restores the weekly schedule only from the newest valid slot in a two-slot, versioned, checksummed record; manual overrides are never persisted. Clock trust requires a valid RTC calendar date from 2026 through 2100 and no regression from the last trusted time. If either schedule or clock trust fails, boot recovery remains OFF and reports a stable fault distinct from the relay command and pump-operation confirmation. The owner can set or correct local time and explicitly confirm it through the GIGA; the Opta then reevaluates the schedule immediately and clears the fault when recovery succeeds.
+
+Opta and GIGA updates use status protocol v2 together so fault reporting does not overload the strict v1 status contract. This fail-OFF rule is specific to boot recovery; runtime control faults preserve the last relay command, consistent with [ADR 0003](./0003-failure-and-recovery.md). Validate recovery and protocol behavior with native tests, and document hardware validation separately.

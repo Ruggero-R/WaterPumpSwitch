@@ -36,7 +36,7 @@ void testStartsAccessPointAtStaticAddress() {
     fakeNetwork.now_ms = 100;
     fakeNetwork.force_disconnect_at_ms = 110;
     fakeNetwork.incoming_client = true;
-    fakeNetwork.response = "{\"v\":1,\"type\":\"get_status\"}";
+    fakeNetwork.response = "{\"v\":2,\"type\":\"get_status\"}";
     loop();
     TEST_ASSERT_TRUE(fakeNetwork.request.empty());
 
@@ -45,7 +45,7 @@ void testStartsAccessPointAtStaticAddress() {
     fakeNetwork.now_ms = 200;
     loop();
     TEST_ASSERT_EQUAL_STRING(
-        "{\"v\":1,\"relay_command\":\"OFF\"}",
+        "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"PERSISTED_STATE_UNAVAILABLE\",\"pump_operation\":\"UNCONFIRMED\"}",
         fakeNetwork.request.c_str());
 
     fakeNetwork.now_ms = 5199;
@@ -58,10 +58,10 @@ void testStartsAccessPointAtStaticAddress() {
     fakeNetwork.now_ms = 5201;
     fakeNetwork.incoming_client = true;
     fakeNetwork.request.clear();
-    fakeNetwork.response = "{\"v\":1,\"type\":\"get_status\"}\n";
+    fakeNetwork.response = "{\"v\":2,\"type\":\"get_status\"}\n";
     loop();
     TEST_ASSERT_EQUAL_STRING(
-        "{\"v\":1,\"relay_command\":\"OFF\"}",
+        "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"PERSISTED_STATE_UNAVAILABLE\",\"pump_operation\":\"UNCONFIRMED\"}",
         fakeNetwork.request.c_str());
 }
 
