@@ -8,6 +8,9 @@ A pump that circulates domestic hot water through the house's water system to ma
 **Scheduled period**:
 A time interval in a weekly schedule during which the schedule requests the recirculation pump to be on.
 
+**Trusted control clock**:
+The date and time trusted by the control authority for deciding whether the **weekly schedule** requests the **relay command** to be on.
+
 **Weekly schedule**:
 The set of scheduled periods assigned to weekdays and used to determine when the recirculation pump is requested to be on.
 
