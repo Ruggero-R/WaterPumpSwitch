@@ -142,6 +142,58 @@ void testStatusStartsUnknownAndValidFrameRefreshesLive() {
     TEST_ASSERT_EQUAL_INT(RelayCommand::on, status.relay_command);
 }
 
+void testNextTransitionUsesLocalClockWithoutCatchUp() {
+    ScheduleState schedule;
+    submitScheduleRequest(schedule, {2, 540, 600});
+
+    NextScheduleTransition next = findNextScheduleTransition(
+        schedule, {2026, 12, 28, 2, 539});
+    TEST_ASSERT_TRUE(next.has_transition);
+    TEST_ASSERT_EQUAL_UINT16(540, next.clock.minute_of_day);
+    TEST_ASSERT_EQUAL_INT(RelayCommand::on, next.relay_command);
+
+    next = findNextScheduleTransition(
+        schedule, {2026, 12, 28, 2, 550});
+    TEST_ASSERT_EQUAL_UINT16(600, next.clock.minute_of_day);
+    TEST_ASSERT_EQUAL_INT(RelayCommand::off, next.relay_command);
+
+    next = findNextScheduleTransition(
+        schedule, {2026, 12, 28, 2, 600});
+    TEST_ASSERT_EQUAL_UINT8(2, next.clock.weekday);
+    TEST_ASSERT_EQUAL_UINT16(540, next.clock.minute_of_day);
+    TEST_ASSERT_EQUAL_INT(RelayCommand::on, next.relay_command);
+}
+
+void testClockCorrectionAcknowledgementAndTimeout() {
+    const char applied[] =
+        "{\"v\":2,\"type\":\"confirm_time_ack\",\"result\":\"APPLIED\"}";
+    ClockCorrectionStatus result = ClockCorrectionStatus::unconfirmed;
+    TEST_ASSERT_TRUE(parseClockCorrectionResponseV2(
+        applied, sizeof(applied) - 1, result));
+    TEST_ASSERT_EQUAL_INT(ClockCorrectionStatus::applied, result);
+
+    const char rejected[] =
+        "{\"v\":2,\"type\":\"confirm_time_ack\",\"result\":\"REJECTED\"}";
+    TEST_ASSERT_TRUE(parseClockCorrectionResponseV2(
+        rejected, sizeof(rejected) - 1, result));
+    TEST_ASSERT_EQUAL_INT(ClockCorrectionStatus::rejected, result);
+
+    GigaClockCorrectionState correction;
+    submitGigaClockCorrection(correction, 1000);
+    TEST_ASSERT_EQUAL_INT(
+        ClockCorrectionStatus::unconfirmed,
+        refreshGigaClockCorrection(correction, 5999));
+    TEST_ASSERT_EQUAL_INT(
+        ClockCorrectionStatus::unconfirmed,
+        refreshGigaClockCorrection(correction, 6000));
+
+    acknowledgeGigaClockCorrection(
+        correction, ClockCorrectionStatus::applied);
+    TEST_ASSERT_EQUAL_INT(
+        ClockCorrectionStatus::applied,
+        correction.status);
+}
+
 void testStatusRejectsInvalidAndUnsupportedFrames() {
     RelayCommand command = RelayCommand::off;
     const char unsupported[] = "{\"v\":10,\"relay_command\":\"ON\"}\n";
@@ -274,7 +326,7 @@ void testClockTrustRequiresPlausibleCalendarAndNoRegression() {
             trusted,
             false));
     TEST_ASSERT_EQUAL_INT(
-        ClockTrustStatus::trusted,
+        ClockTrustStatus::regressed,
         validateClockTrust(
             {2026, 12, 27, 2, 600},
             trusted,
@@ -285,7 +337,8 @@ void testStatusProtocolV2KeepsFaultAndPumpConfirmationDistinct() {
     StatusSnapshot status;
     const char valid[] =
         "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"CLOCK_UNAVAILABLE\","
-        "\"pump_operation\":\"UNCONFIRMED\"}\n";
+        "\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"UNTRUSTED\","
+        "\"next_present\":false}\n";
     TEST_ASSERT_TRUE(parseStatusResponseV2(
         valid, sizeof(valid) - 1, status));
     TEST_ASSERT_EQUAL_INT(RelayCommand::off, status.relay_command);
@@ -295,6 +348,20 @@ void testStatusProtocolV2KeepsFaultAndPumpConfirmationDistinct() {
     TEST_ASSERT_EQUAL_INT(
         PumpOperationConfirmation::unconfirmed,
         status.pump_operation);
+    const char with_next[] =
+        "{\"v\":2,\"relay_command\":\"ON\",\"fault\":\"NONE\","
+        "\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"TRUSTED\","
+        "\"next_present\":true,\"next_year\":2026,\"next_month\":12,"
+        "\"next_day\":28,\"next_weekday\":2,\"next_minute\":540,"
+        "\"next_relay\":\"ON\"}\n";
+    TEST_ASSERT_TRUE(parseStatusResponseV2(
+        with_next, sizeof(with_next) - 1, status));
+    TEST_ASSERT_EQUAL_INT(
+        ClockDisplayStatus::trusted,
+        status.clock_status);
+    TEST_ASSERT_TRUE(status.next_transition.has_transition);
+    TEST_ASSERT_EQUAL_UINT16(
+        540, status.next_transition.clock.minute_of_day);
 
     const char without_pump_confirmation[] =
         "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"NONE\"}\n";
@@ -315,6 +382,8 @@ int main() {
     RUN_TEST(testControlRecoversWhenClockBecomesAvailable);
     RUN_TEST(testInvalidPersistedScheduleIsNotReportedAsReady);
     RUN_TEST(testStatusStartsUnknownAndValidFrameRefreshesLive);
+    RUN_TEST(testNextTransitionUsesLocalClockWithoutCatchUp);
+    RUN_TEST(testClockCorrectionAcknowledgementAndTimeout);
     RUN_TEST(testStatusRejectsInvalidAndUnsupportedFrames);
     RUN_TEST(testStatusBecomesStaleAndRecoversAfterValidResponse);
     RUN_TEST(testReconnectBackoffIsBoundedAtFiveSeconds);

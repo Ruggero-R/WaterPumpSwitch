@@ -14,6 +14,14 @@ enum class PumpOperationConfirmation : uint8_t {
     confirmed_by_independent_evidence
 };
 
+struct CalendarClock {
+    uint16_t year;
+    uint8_t month;
+    uint8_t day;
+    uint8_t weekday;
+    uint16_t minute_of_day;
+};
+
 enum class CommunicationStatus : uint8_t {
     unknown,
     live,
@@ -28,10 +36,36 @@ enum class RecoveryFaultStatus : uint8_t {
     invalid_persisted_schedule
 };
 
+enum class ClockCorrectionStatus : uint8_t {
+    unconfirmed,
+    applied,
+    rejected
+};
+
+enum class ClockDisplayStatus : uint8_t {
+    untrusted,
+    trusted
+};
+
+struct NextScheduleTransition {
+    bool has_transition;
+    CalendarClock clock;
+    RelayCommand relay_command;
+};
+
 struct StatusSnapshot {
     RelayCommand relay_command;
     RecoveryFaultStatus fault;
     PumpOperationConfirmation pump_operation;
+    ClockDisplayStatus clock_status;
+    NextScheduleTransition next_transition;
+};
+
+struct GigaClockCorrectionState {
+    GigaClockCorrectionState();
+
+    ClockCorrectionStatus status;
+    uint32_t sent_elapsed_ms;
 };
 
 enum class OverrideMode : uint8_t {
@@ -54,14 +88,6 @@ struct RetainedScheduleSlot {
     ScheduleRequest schedule;
     uint32_t checksum;
     bool occupied;
-};
-
-struct CalendarClock {
-    uint16_t year;
-    uint8_t month;
-    uint8_t day;
-    uint8_t weekday;
-    uint16_t minute_of_day;
 };
 
 struct TrustedClockState {
@@ -148,6 +174,27 @@ bool parseStatusResponseV2(
     const char* frame,
     uint16_t length,
     StatusSnapshot& status);
+
+bool parseClockCorrectionResponseV2(
+    const char* frame,
+    uint16_t length,
+    ClockCorrectionStatus& result);
+
+void submitGigaClockCorrection(
+    GigaClockCorrectionState& state,
+    uint32_t elapsed_ms);
+
+ClockCorrectionStatus refreshGigaClockCorrection(
+    GigaClockCorrectionState& state,
+    uint32_t elapsed_ms);
+
+void acknowledgeGigaClockCorrection(
+    GigaClockCorrectionState& state,
+    ClockCorrectionStatus result);
+
+NextScheduleTransition findNextScheduleTransition(
+    const ScheduleState& schedule,
+    const CalendarClock& clock);
 
 void acknowledgeGigaStatus(
     GigaStatusState& state,

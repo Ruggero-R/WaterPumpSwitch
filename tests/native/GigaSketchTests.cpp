@@ -15,14 +15,23 @@ namespace {
 
 void testReconnectsWifiAndWaitsForAcknowledgedStatus() {
     setup();
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fakeNetwork.serial_output.find("Recovery fault: Unknown"));
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fakeNetwork.serial_output.find("Active clock state: Unknown"));
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fakeNetwork.serial_output.find("Next schedule transition: Unknown"));
     fakeNetwork.now_ms = 1000;
     loop();
     TEST_ASSERT_EQUAL_STRING("192.168.4.1", fakeNetwork.tcp_address.c_str());
     TEST_ASSERT_EQUAL_UINT32(25, fakeNetwork.socket_timeout_ms);
     fakeNetwork.response =
-        std::string(129, 'x') +
+        std::string(257, 'x') +
         "{\"v\":2,\"relay_command\":\"ON\",\"fault\":\"NONE\","
-        "\"pump_operation\":\"UNCONFIRMED\"}\n";
+        "\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"UNTRUSTED\",\"next_present\":false}\n";
     loop();
     TEST_ASSERT_EQUAL_STRING(
         "{\"v\":2,\"type\":\"get_status\"}\n",
@@ -30,7 +39,11 @@ void testReconnectsWifiAndWaitsForAcknowledgedStatus() {
     TEST_ASSERT_EQUAL(
         std::string::npos,
         fakeNetwork.serial_output.find("Communication: Live"));
-    fakeNetwork.response = "{\"v\":2,\"relay_command\":\"ON\",\"fault\":\"NONE\",\"pump_operation\":\"UNCONFIRMED\"}";
+    fakeNetwork.response =
+        "{\"v\":2,\"relay_command\":\"ON\","
+        "\"fault\":\"PERSISTED_STATE_UNAVAILABLE\","
+        "\"pump_operation\":\"UNCONFIRMED\","
+        "\"clock_status\":\"UNTRUSTED\",\"next_present\":false}";
     loop();
     TEST_ASSERT_EQUAL(
         std::string::npos,
@@ -38,6 +51,21 @@ void testReconnectsWifiAndWaitsForAcknowledgedStatus() {
     fakeNetwork.response = "\n";
     loop();
     TEST_ASSERT_NOT_EQUAL(std::string::npos, fakeNetwork.serial_output.find("Communication: Live"));
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fakeNetwork.serial_output.find("Recovery fault: Persisted schedule unavailable"));
+
+    fakeNetwork.response =
+        "{\"v\":2,\"relay_command\":\"ON\",\"fault\":\"NONE\","
+        "\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"TRUSTED\","
+        "\"next_present\":true,\"next_year\":2026,\"next_month\":12,"
+        "\"next_day\":28,\"next_weekday\":1,\"next_minute\":600,"
+        "\"next_relay\":\"OFF\"}\n";
+    loop();
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fakeNetwork.serial_output.find(
+            "Next schedule transition: 2026-12-28 10:00 OFF"));
 
     fakeNetwork.access_point_available = false;
     fakeNetwork.wifi_status = WL_DISCONNECTED;
@@ -63,7 +91,7 @@ void testReconnectsWifiAndWaitsForAcknowledgedStatus() {
     const size_t stale_position = fakeNetwork.serial_output.rfind("Communication: Stale");
     TEST_ASSERT_EQUAL(std::string::npos, fakeNetwork.serial_output.find("Communication: Live", stale_position));
 
-    fakeNetwork.response = "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"NONE\",\"pump_operation\":\"UNCONFIRMED\"}\n";
+    fakeNetwork.response = "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"NONE\",\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"UNTRUSTED\",\"next_present\":false}\n";
     fakeNetwork.now_ms = 11101;
     loop();
     TEST_ASSERT_NOT_EQUAL(std::string::npos, fakeNetwork.serial_output.find("Communication: Live", stale_position));
@@ -115,7 +143,7 @@ void testReconnectsWifiAndWaitsForAcknowledgedStatus() {
     loop();
     fakeNetwork.response =
         "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"NONE\","
-        "\"pump_operation\":\"UNCONFIRMED\"}\n";
+        "\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"UNTRUSTED\",\"next_present\":false}\n";
     fakeNetwork.now_ms = 43102;
     loop();
     TEST_ASSERT_TRUE(fakeNetwork.tcp_connected);
@@ -131,7 +159,7 @@ void testReconnectsWifiAndWaitsForAcknowledgedStatus() {
     fakeNetwork.now_ms = 48102;
     fakeNetwork.response =
         "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"NONE\","
-        "\"pump_operation\":\"UNCONFIRMED\"}\n";
+        "\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"UNTRUSTED\",\"next_present\":false}\n";
     loop();
     TEST_ASSERT_TRUE(fakeNetwork.tcp_connected);
 
@@ -154,8 +182,31 @@ void testOwnerCanSendConfirmedTimeThroughGiga() {
     loop();
     TEST_ASSERT_EQUAL_STRING(
         "{\"v\":2,\"type\":\"confirm_time\",\"year\":2026,"
-        "\"month\":12,\"day\":28,\"weekday\":2,\"minute\":550}",
+        "\"month\":12,\"day\":28,\"weekday\":2,\"minute\":550}\n",
         fakeNetwork.request.c_str());
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"confirm_time_ack\",\"result\":\"APPLIED\"}\n";
+    loop();
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fakeNetwork.serial_output.find("Clock correction: Applied"));
+
+    fakeNetwork.serial_output.clear();
+    fakeNetwork.now_ms = 1100;
+    fakeNetwork.available_duration_ms = 0;
+    fakeNetwork.stop_duration_ms = 1000;
+    fakeNetwork.wifi_status = WL_CONNECTED;
+    fakeNetwork.tcp_connected = true;
+    fakeNetwork.max_write_size = 3;
+    fakeNetwork.serial_input =
+        "{\"v\":2,\"type\":\"confirm_time\",\"year\":2026,"
+        "\"month\":12,\"day\":28,\"weekday\":1,\"minute\":551}\n";
+    loop();
+    TEST_ASSERT_FALSE(fakeNetwork.tcp_connected);
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fakeNetwork.serial_output.find("Failed to send serial request"));
 }
 
 }
