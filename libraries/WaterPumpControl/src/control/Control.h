@@ -14,6 +14,12 @@ enum class PumpOperationConfirmation : uint8_t {
     confirmed_by_independent_evidence
 };
 
+enum class CommunicationStatus : uint8_t {
+    unknown,
+    live,
+    stale
+};
+
 enum class OverrideMode : uint8_t {
     none,
     force_off,
@@ -71,10 +77,35 @@ struct Decision {
     PumpOperationConfirmation pump_operation;
 };
 
+struct GigaStatusState {
+    GigaStatusState();
+
+    CommunicationStatus status;
+    RelayCommand relay_command;
+    bool has_acknowledged_status;
+    uint32_t last_valid_response_ms;
+};
+
 ScheduleRequestStatus submitScheduleRequest(
     ScheduleState& state,
     const ScheduleRequest& request);
 
 Decision evaluate(const DecisionContext& context);
+
+bool parseStatusResponse(
+    const char* frame,
+    uint16_t length,
+    RelayCommand& command);
+
+void acknowledgeGigaStatus(
+    GigaStatusState& state,
+    RelayCommand command,
+    uint32_t elapsed_ms);
+
+CommunicationStatus refreshGigaStatus(
+    GigaStatusState& state,
+    uint32_t elapsed_ms);
+
+uint32_t reconnectBackoffMs(uint8_t consecutive_failures);
 
 }
