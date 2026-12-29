@@ -20,7 +20,7 @@ public:
 
 private:
     enum class Page : uint8_t {
-        home, schedule, period, copy, clock, confirm_save, confirm_copy,
+        home, schedule, period, copy, clock, confirm_save,
         confirm_clock, confirm_initialize, override, confirm_override
     };
     enum class Pending : uint8_t {
@@ -62,7 +62,6 @@ private:
     uint8_t weekday_;
     uint8_t period_index_;
     uint8_t copy_targets_;
-    uint8_t clock_field_;
     water_pump::OverrideMode override_mode_;
     water_pump::ManualOverrideType override_type_;
     uint16_t override_minutes_;
