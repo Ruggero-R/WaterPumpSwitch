@@ -10,9 +10,30 @@ extern "C" void tearDown(void) {}
 
 namespace {
 
+ScheduleRequest onePeriod(
+    uint8_t weekday,
+    uint16_t start_minute,
+    uint16_t end_minute) {
+    ScheduleRequest request = {};
+    request.weekday = weekday;
+    request.period_count = 1;
+    request.periods[0] = {start_minute, end_minute};
+    return request;
+}
+
+ScheduleState oneDaySchedule(
+    uint8_t weekday,
+    uint16_t start_minute,
+    uint16_t end_minute) {
+    ScheduleState schedule;
+    submitScheduleRequest(
+        schedule, onePeriod(weekday, start_minute, end_minute));
+    return schedule;
+}
+
 void testScheduleIsActiveAtStartAndInactiveAtEnd() {
     ScheduleState schedule;
-    const ScheduleRequest request = {2, 540, 600};
+    const ScheduleRequest request = onePeriod(2, 540, 600);
     TEST_ASSERT_EQUAL_INT(
         ScheduleRequestStatus::accepted,
         submitScheduleRequest(schedule, request));
@@ -35,23 +56,134 @@ void testScheduleIsActiveAtStartAndInactiveAtEnd() {
 
 void testRejectedRequestPreservesAcceptedSchedule() {
     ScheduleState schedule;
-    const ScheduleRequest accepted = {1, 480, 540};
+    const ScheduleRequest accepted = onePeriod(1, 480, 540);
     TEST_ASSERT_EQUAL_INT(
         ScheduleRequestStatus::accepted,
         submitScheduleRequest(schedule, accepted));
 
-    const ScheduleRequest rejected = {1, 700, 600};
+    const ScheduleRequest rejected = onePeriod(1, 700, 700);
     TEST_ASSERT_EQUAL_INT(
         ScheduleRequestStatus::rejected_invalid_interval,
         submitScheduleRequest(schedule, rejected));
-    TEST_ASSERT_EQUAL_UINT8(1, schedule.accepted_request.weekday);
-    TEST_ASSERT_EQUAL_UINT16(480, schedule.accepted_request.start_minute);
-    TEST_ASSERT_EQUAL_UINT16(540, schedule.accepted_request.end_minute);
+    TEST_ASSERT_EQUAL_UINT8(1, schedule.weekdays[1].period_count);
+    TEST_ASSERT_EQUAL_UINT16(
+        480, schedule.weekdays[1].periods[0].start_minute);
+    TEST_ASSERT_EQUAL_UINT16(
+        540, schedule.weekdays[1].periods[0].end_minute);
+}
+
+void testMultiplePeriodsDeduplicateAndOverlapAsOneUnion() {
+    ScheduleState schedule;
+    ScheduleRequest request = {};
+    request.weekday = 1;
+    request.period_count = 4;
+    request.periods[0] = {600, 660};
+    request.periods[1] = {540, 630};
+    request.periods[2] = {600, 660};
+    request.periods[3] = {900, 960};
+    TEST_ASSERT_EQUAL_INT(
+        ScheduleRequestStatus::accepted,
+        submitScheduleRequest(schedule, request));
+    TEST_ASSERT_EQUAL_UINT8(3, schedule.weekdays[1].period_count);
+
+    DecisionContext context = {
+        true, schedule, {ClockStatus::valid, 1, 650}, OverrideMode::none
+    };
+    TEST_ASSERT_EQUAL_INT(RelayCommand::on, evaluate(context).command);
+    TEST_ASSERT_EQUAL_INT(
+        RelayCommand::off,
+        evaluate({true, schedule, {ClockStatus::valid, 1, 660},
+                  OverrideMode::none}).command);
+
+    NextScheduleTransition next =
+        findNextScheduleTransition(schedule, {2026, 12, 28, 1, 650});
+    TEST_ASSERT_TRUE(next.has_transition);
+    TEST_ASSERT_EQUAL_UINT16(660, next.clock.minute_of_day);
+    TEST_ASSERT_EQUAL_INT(RelayCommand::off, next.relay_command);
+}
+
+void testOvernightPeriodIncludesNextDayAndWrapsSundayToMonday() {
+    ScheduleState schedule;
+    TEST_ASSERT_EQUAL_INT(
+        ScheduleRequestStatus::accepted,
+        submitScheduleRequest(schedule, onePeriod(6, 1380, 60)));
+
+    TEST_ASSERT_EQUAL_INT(
+        RelayCommand::on,
+        evaluate({true, schedule, {ClockStatus::valid, 6, 1439},
+                  OverrideMode::none}).command);
+    TEST_ASSERT_EQUAL_INT(
+        RelayCommand::on,
+        evaluate({true, schedule, {ClockStatus::valid, 0, 30},
+                  OverrideMode::none}).command);
+    TEST_ASSERT_EQUAL_INT(
+        RelayCommand::off,
+        evaluate({true, schedule, {ClockStatus::valid, 0, 60},
+                  OverrideMode::none}).command);
+
+    const NextScheduleTransition next =
+        findNextScheduleTransition(schedule, {2026, 12, 28, 0, 30});
+    TEST_ASSERT_TRUE(next.has_transition);
+    TEST_ASSERT_EQUAL_UINT8(0, next.clock.weekday);
+    TEST_ASSERT_EQUAL_UINT16(60, next.clock.minute_of_day);
+    TEST_ASSERT_EQUAL_INT(RelayCommand::off, next.relay_command);
+}
+
+void testWeekdayEditAndCopyReplaceCompleteSetsOnly() {
+    ScheduleState schedule;
+    ScheduleRequest monday = {};
+    monday.weekday = 1;
+    monday.period_count = 2;
+    monday.periods[0] = {480, 540};
+    monday.periods[1] = {600, 660};
+    submitScheduleRequest(schedule, monday);
+    submitScheduleRequest(schedule, onePeriod(2, 700, 800));
+    submitScheduleRequest(schedule, onePeriod(3, 900, 1000));
+
+    ScheduleRequest clear_tuesday = {};
+    clear_tuesday.weekday = 2;
+    TEST_ASSERT_EQUAL_INT(
+        ScheduleRequestStatus::accepted,
+        submitScheduleRequest(schedule, clear_tuesday));
+    TEST_ASSERT_EQUAL_UINT8(0, schedule.weekdays[2].period_count);
+    TEST_ASSERT_EQUAL_UINT8(2, schedule.weekdays[1].period_count);
+    TEST_ASSERT_EQUAL_UINT8(1, schedule.weekdays[3].period_count);
+
+    const uint8_t targets[] = {2, 3};
+    TEST_ASSERT_EQUAL_INT(
+        ScheduleRequestStatus::accepted,
+        copyScheduleWeekdays(schedule, 1, targets, 2));
+    TEST_ASSERT_EQUAL_INT(
+        ScheduleRequestStatus::rejected_invalid_targets,
+        copyScheduleWeekdays(schedule, 1, targets, 8));
+    TEST_ASSERT_EQUAL_UINT8(2, schedule.weekdays[2].period_count);
+    TEST_ASSERT_EQUAL_UINT16(
+        600, schedule.weekdays[3].periods[1].start_minute);
+    TEST_ASSERT_EQUAL_UINT8(0, schedule.weekdays[4].period_count);
+}
+
+void testInvalidPeriodAndCapacityLeaveWeekdayUnchanged() {
+    ScheduleState schedule;
+    submitScheduleRequest(schedule, onePeriod(1, 480, 540));
+    TEST_ASSERT_EQUAL_INT(
+        ScheduleRequestStatus::rejected_invalid_interval,
+        submitScheduleRequest(schedule, onePeriod(1, 600, 600)));
+
+    ScheduleRequest too_many = {};
+    too_many.weekday = 1;
+    too_many.period_count = max_periods_per_weekday + 1;
+    TEST_ASSERT_EQUAL_INT(
+        ScheduleRequestStatus::rejected_too_many_periods,
+        submitScheduleRequest(schedule, too_many));
+
+    TEST_ASSERT_EQUAL_UINT8(1, schedule.weekdays[1].period_count);
+    TEST_ASSERT_EQUAL_UINT16(
+        480, schedule.weekdays[1].periods[0].start_minute);
 }
 
 void testOverrideTakesPrecedenceOverSchedule() {
     ScheduleState schedule;
-    const ScheduleRequest request = {2, 540, 600};
+    const ScheduleRequest request = onePeriod(2, 540, 600);
     submitScheduleRequest(schedule, request);
 
     DecisionContext context = {
@@ -89,7 +221,7 @@ void testUnavailableClockAndStateFailOffWithVisibleStatus() {
 
 void testControlRecoversWhenClockBecomesAvailable() {
     ScheduleState schedule;
-    const ScheduleRequest request = {2, 540, 600};
+    const ScheduleRequest request = onePeriod(2, 540, 600);
     submitScheduleRequest(schedule, request);
 
     DecisionContext context = {
@@ -111,7 +243,8 @@ void testControlRecoversWhenClockBecomesAvailable() {
 void testInvalidPersistedScheduleIsNotReportedAsReady() {
     ScheduleState schedule;
     schedule.configured = true;
-    schedule.accepted_request = {7, 100, 200};
+    schedule.weekdays[2].period_count = 1;
+    schedule.weekdays[2].periods[0] = {1440, 200};
     const DecisionContext context = {
         true,
         schedule,
@@ -144,7 +277,7 @@ void testStatusStartsUnknownAndValidFrameRefreshesLive() {
 
 void testNextTransitionUsesLocalClockWithoutCatchUp() {
     ScheduleState schedule;
-    submitScheduleRequest(schedule, {2, 540, 600});
+    submitScheduleRequest(schedule, onePeriod(2, 540, 600));
 
     NextScheduleTransition next = findNextScheduleTransition(
         schedule, {2026, 12, 28, 2, 539});
@@ -192,6 +325,53 @@ void testClockCorrectionAcknowledgementAndTimeout() {
     TEST_ASSERT_EQUAL_INT(
         ClockCorrectionStatus::applied,
         correction.status);
+}
+
+void testScheduleAcknowledgementParsingIsExplicit() {
+    const char applied[] =
+        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"APPLIED\"}\n";
+    ScheduleRequestResult result = ScheduleRequestResult::unconfirmed;
+    TEST_ASSERT_TRUE(parseScheduleRequestAckV2(
+        applied, sizeof(applied) - 1, result));
+    TEST_ASSERT_EQUAL_INT(ScheduleRequestResult::applied, result);
+
+    const char rejected[] =
+        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"REJECTED\"}";
+    TEST_ASSERT_TRUE(parseScheduleRequestAckV2(
+        rejected, sizeof(rejected) - 1, result));
+    TEST_ASSERT_EQUAL_INT(ScheduleRequestResult::rejected, result);
+    const char malformed[] =
+        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"MAYBE\"}";
+    TEST_ASSERT_FALSE(parseScheduleRequestAckV2(
+        malformed, sizeof(malformed) - 1, result));
+}
+
+void testScheduleReadParsingRequiresCompleteValidData() {
+    ScheduleRequest request = {};
+    bool configured = false;
+    const char valid[] =
+        "{\"v\":2,\"type\":\"schedule_day\",\"weekday\":1,"
+        "\"configured\":true,\"periods\":[[\"23:00\",\"24:00\"],"
+        "[\"08:00\",\"09:00\"]]}";
+    TEST_ASSERT_TRUE(parseScheduleDayResponseV2(
+        valid, sizeof(valid) - 1, request, configured));
+    TEST_ASSERT_TRUE(configured);
+    TEST_ASSERT_EQUAL_UINT8(1, request.weekday);
+    TEST_ASSERT_EQUAL_UINT8(2, request.period_count);
+    TEST_ASSERT_EQUAL_UINT16(1440, request.periods[0].end_minute);
+    const char unavailable[] =
+        "{\"v\":2,\"type\":\"schedule_day\",\"weekday\":2,"
+        "\"configured\":false,\"periods\":[]}";
+    TEST_ASSERT_TRUE(parseScheduleDayResponseV2(
+        unavailable, sizeof(unavailable) - 1, request, configured));
+    TEST_ASSERT_FALSE(configured);
+    const char invalid[] =
+        "{\"v\":2,\"type\":\"schedule_day\",\"weekday\":2,"
+        "\"configured\":true,\"periods\":[[\"23:00\",\"24:01\"]]}";
+    TEST_ASSERT_FALSE(parseScheduleDayResponseV2(
+        invalid, sizeof(invalid) - 1, request, configured));
+    TEST_ASSERT_EQUAL_UINT8(2, request.weekday);
+    TEST_ASSERT_FALSE(configured);
 }
 
 void testStatusRejectsInvalidAndUnsupportedFrames() {
@@ -243,7 +423,7 @@ void testReconnectBackoffIsBoundedAtFiveSeconds() {
 
 void testCommunicationLossDoesNotChangeScheduleOrRelayDecision() {
     ScheduleState schedule;
-    submitScheduleRequest(schedule, {2, 540, 600});
+    submitScheduleRequest(schedule, onePeriod(2, 540, 600));
     DecisionContext context = {
         true,
         schedule,
@@ -259,45 +439,77 @@ void testCommunicationLossDoesNotChangeScheduleOrRelayDecision() {
         refreshGigaStatus(status, 5100));
 
     TEST_ASSERT_EQUAL_INT(RelayCommand::on, evaluate(context).command);
-    TEST_ASSERT_EQUAL_UINT8(2, schedule.accepted_request.weekday);
-    TEST_ASSERT_EQUAL_UINT16(540, schedule.accepted_request.start_minute);
-    TEST_ASSERT_EQUAL_UINT16(600, schedule.accepted_request.end_minute);
+    TEST_ASSERT_EQUAL_UINT8(1, schedule.weekdays[2].period_count);
+    TEST_ASSERT_EQUAL_UINT16(
+        540, schedule.weekdays[2].periods[0].start_minute);
+    TEST_ASSERT_EQUAL_UINT16(
+        600, schedule.weekdays[2].periods[0].end_minute);
 }
 
 void testRetainedScheduleRecoversNewestValidSlotOnly() {
+    const ScheduleState earlier = oneDaySchedule(2, 540, 600);
+    const ScheduleState later = oneDaySchedule(3, 700, 800);
     RetainedScheduleSlot slots[2] = {
-        makeRetainedScheduleSlot(7, {2, 540, 600}),
-        makeRetainedScheduleSlot(9, {3, 700, 800})
+        makeRetainedScheduleSlot(7, earlier),
+        makeRetainedScheduleSlot(9, later)
     };
 
     ScheduleState schedule;
     TEST_ASSERT_TRUE(recoverRetainedSchedule(slots, schedule));
-    TEST_ASSERT_EQUAL_UINT8(3, schedule.accepted_request.weekday);
-    TEST_ASSERT_EQUAL_UINT16(700, schedule.accepted_request.start_minute);
-    TEST_ASSERT_EQUAL_UINT16(800, schedule.accepted_request.end_minute);
+    TEST_ASSERT_EQUAL_UINT8(1, schedule.weekdays[3].period_count);
+    TEST_ASSERT_EQUAL_UINT16(700, schedule.weekdays[3].periods[0].start_minute);
+    TEST_ASSERT_EQUAL_UINT16(800, schedule.weekdays[3].periods[0].end_minute);
 
     slots[1].checksum ^= 1;
     TEST_ASSERT_TRUE(recoverRetainedSchedule(slots, schedule));
-    TEST_ASSERT_EQUAL_UINT8(2, schedule.accepted_request.weekday);
+    TEST_ASSERT_EQUAL_UINT8(1, schedule.weekdays[2].period_count);
+}
+
+void testRetainedSchedulePreservesMultiplePeriodsAcrossAllWeekdays() {
+    ScheduleState original;
+    ScheduleRequest sunday = {};
+    sunday.weekday = 0;
+    sunday.period_count = 2;
+    sunday.periods[0] = {1320, 60};
+    sunday.periods[1] = {600, 720};
+    submitScheduleRequest(original, sunday);
+    const uint8_t target = 4;
+    copyScheduleWeekdays(original, 0, &target, 1);
+    RetainedScheduleSlot slots[2] = {
+        makeRetainedScheduleSlot(12, original), {}
+    };
+
+    ScheduleState restored;
+    TEST_ASSERT_TRUE(recoverRetainedSchedule(slots, restored));
+    TEST_ASSERT_EQUAL_UINT8(2, restored.weekdays[0].period_count);
+    TEST_ASSERT_EQUAL_UINT16(
+        600, restored.weekdays[0].periods[0].start_minute);
+    TEST_ASSERT_EQUAL_UINT8(2, restored.weekdays[4].period_count);
+
+    slots[0].schedule.weekdays[4].periods[1].end_minute = 721;
+    TEST_ASSERT_FALSE(recoverRetainedSchedule(slots, restored));
 }
 
 void testRetainedScheduleRejectsMissingInvalidAndUnsupportedSlots() {
+    ScheduleState invalid;
+    invalid.configured = true;
+    invalid.weekdays[1].period_count = 1;
+    invalid.weekdays[1].periods[0] = {700, 700};
     RetainedScheduleSlot slots[2] = {
-        makeRetainedScheduleSlot(4, {7, 100, 200}),
-        {}
+        makeRetainedScheduleSlot(4, invalid), {}
     };
     ScheduleState schedule;
 
     TEST_ASSERT_FALSE(recoverRetainedSchedule(slots, schedule));
 
-    slots[0] = makeRetainedScheduleSlot(4, {1, 100, 200});
+    slots[0] = makeRetainedScheduleSlot(4, oneDaySchedule(1, 100, 200));
     slots[0].format_version = 0;
     TEST_ASSERT_FALSE(recoverRetainedSchedule(slots, schedule));
 
-    slots[0] = makeRetainedScheduleSlot(4, {1, 100, 200});
-    slots[1] = makeRetainedScheduleSlot(5, {2, 700, 600});
+    slots[0] = makeRetainedScheduleSlot(4, oneDaySchedule(1, 100, 200));
+    slots[1] = makeRetainedScheduleSlot(5, invalid);
     TEST_ASSERT_TRUE(recoverRetainedSchedule(slots, schedule));
-    TEST_ASSERT_EQUAL_UINT8(1, schedule.accepted_request.weekday);
+    TEST_ASSERT_EQUAL_UINT8(1, schedule.weekdays[1].period_count);
 }
 
 void testClockTrustRequiresPlausibleCalendarAndNoRegression() {
@@ -377,6 +589,10 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(testScheduleIsActiveAtStartAndInactiveAtEnd);
     RUN_TEST(testRejectedRequestPreservesAcceptedSchedule);
+    RUN_TEST(testMultiplePeriodsDeduplicateAndOverlapAsOneUnion);
+    RUN_TEST(testOvernightPeriodIncludesNextDayAndWrapsSundayToMonday);
+    RUN_TEST(testWeekdayEditAndCopyReplaceCompleteSetsOnly);
+    RUN_TEST(testInvalidPeriodAndCapacityLeaveWeekdayUnchanged);
     RUN_TEST(testOverrideTakesPrecedenceOverSchedule);
     RUN_TEST(testUnavailableClockAndStateFailOffWithVisibleStatus);
     RUN_TEST(testControlRecoversWhenClockBecomesAvailable);
@@ -384,11 +600,14 @@ int main() {
     RUN_TEST(testStatusStartsUnknownAndValidFrameRefreshesLive);
     RUN_TEST(testNextTransitionUsesLocalClockWithoutCatchUp);
     RUN_TEST(testClockCorrectionAcknowledgementAndTimeout);
+    RUN_TEST(testScheduleAcknowledgementParsingIsExplicit);
+    RUN_TEST(testScheduleReadParsingRequiresCompleteValidData);
     RUN_TEST(testStatusRejectsInvalidAndUnsupportedFrames);
     RUN_TEST(testStatusBecomesStaleAndRecoversAfterValidResponse);
     RUN_TEST(testReconnectBackoffIsBoundedAtFiveSeconds);
     RUN_TEST(testCommunicationLossDoesNotChangeScheduleOrRelayDecision);
     RUN_TEST(testRetainedScheduleRecoversNewestValidSlotOnly);
+    RUN_TEST(testRetainedSchedulePreservesMultiplePeriodsAcrossAllWeekdays);
     RUN_TEST(testRetainedScheduleRejectsMissingInvalidAndUnsupportedSlots);
     RUN_TEST(testClockTrustRequiresPlausibleCalendarAndNoRegression);
     RUN_TEST(testStatusProtocolV2KeepsFaultAndPumpConfirmationDistinct);

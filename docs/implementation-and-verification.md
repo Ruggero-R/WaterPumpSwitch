@@ -276,6 +276,54 @@ The eight-hour soak was not run. Relay-command status does not establish
 physical relay or pump operation, and these tests do not establish electrical
 safety. Do not connect or energize the pump based on these results.
 
+### Issue 16 weekly-schedule editor implementation
+
+The GIGA serial JSON path can replace one weekday's complete period set or
+explicitly copy a source weekday's complete set to selected weekdays. Each
+weekday accepts up to four unique periods; identical periods are deduplicated.
+Periods include the start and exclude the end, support overnight and
+Sunday-to-Monday wrap, and reject equal start/end times. Overlap membership and
+next-transition reporting use the union of all active periods. See the
+repository README for request examples.
+
+The Opta validates the whole request before changing the accepted schedule,
+retains and verifies accepted schedule data, reevaluates the current relay
+command, then acknowledges `APPLIED`. Invalid or failed writes receive
+`REJECTED` and do not change the in-memory accepted schedule. Native tests
+cover schedule membership, overlap boundaries, deduplication, edits, copies,
+retained checksums and both sketch protocol paths.
+
+The two schedule slots occupy separate Opta flash erase sectors. An accepted
+replacement is written and verified in the inactive sector while the previous
+valid slot remains intact. The retained clock uses a third sector; legacy clock
+and single-period schedule data are migrated before the old clock sector can be
+reused. The native suite does not exercise flash erase/program behavior or an
+interruption during an update, so this recovery behavior still needs pump-free
+board validation. Direct-Wi-Fi integration, physical relay operation, pump
+operation and electrical safety remain unverified.
+
+#### Touchscreen bench test, 2026-12-29
+
+The Opta and GIGA were uploaded on a bench with the pump and mains disconnected.
+The Opta upload initially failed through the serial-by-id path; retrying with
+the identified serial port succeeded. The owner calibrated the GIGA Display
+Shield touch coordinates and confirmed that Schedule/Home and Clock/Back
+navigation worked on the restored application firmware.
+
+The owner added a Tuesday period and copied it to Wednesday on the touchscreen;
+both requests displayed Applied. Serial readback verified both changes. The
+two affected days were restored, and all seven weekdays matched the recorded
+baseline. A touchscreen local-time correction displayed Applied. Following
+one Opta power cycle, the owner observed Stale and then Live, a trusted clock,
+no recovery fault, and the expected next transition; another complete readback
+matched the baseline schedule.
+
+The four native test suites and both board-profile builds passed. These checks
+did not establish response-time or soak targets, interrupted flash-write
+recovery, every touchscreen edge case, physical relay or pump operation, or
+electrical safety. Keep the pump disconnected until the separate commissioning
+requirements are met.
+
 ### Installed-system commissioning
 
 Before energizing or accepting the installed system, all relevant safety
@@ -298,7 +346,7 @@ commissioning; they do not add a permanent pump-operation or flow sensor.
 
 | Area | Pass condition | Fail condition |
 | --- | --- | --- |
-| Schedule | Valid periods produce the agreed start and end requests; overnight and overlapping periods produce one union. | Wrong membership, missed intended transition or catch-up. |
+| Schedule | Multiple periods per weekday, deduplication, overnight/week-wrap, overlap union, weekday replacement, explicit complete-set copy, and acknowledged retained edits produce the agreed requests. | Wrong membership, partial weekday replacement/copy, missed intended transition or catch-up. |
 | Clock and DST | Valid owner-confirmed local time is in the 2026–2100 range and does not regress from the integrity-protected last trusted time; repeated/skipped times follow ADR-0001. | Missing, invalid, corrupt, or regressed clock trust permits scheduling, or repeated/skipped times create catch-up activity. |
 | Clock correction | GIGA reports Applied only after Opta validates, stores, applies, and acknowledges the correction; Opta immediately reevaluates schedule membership. | Correction is reported Applied before acknowledgement, rejection changes the accepted clock, or crossed periods are replayed. |
 | Clock correction result | After five seconds without a result, GIGA reports Unconfirmed rather than Applied or Rejected; a late acknowledgement updates the result, and retries are owner-initiated. | Missing acknowledgement is presented as proof of rejection or application, or a retry is sent automatically. |

@@ -5,3 +5,7 @@ profiles:
       - platform: arduino:mbed_giga (4.6.0)
     libraries:
       - dir: ../../libraries/WaterPumpControl
+      - Arduino_GigaDisplay_GFX (1.2.0)
+      - Arduino_GigaDisplayTouch (1.1.2)
+      - Adafruit GFX Library (2.0.1)
+      - Adafruit BusIO (1.17.4)

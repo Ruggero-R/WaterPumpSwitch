@@ -32,10 +32,394 @@ ScheduleState retained_schedule;
 CalendarClock confirmed_clock = {0, 0, 0, 0, 0};
 TrustedClockState trusted_clock = {false, 0, 0, 0, 0, 0};
 bool clock_confirmed = false;
+bool retained_clock_storage_ready = true;
+bool schedule_migrated_from_legacy = false;
+ScheduleState migrated_legacy_schedule;
+uint32_t migrated_legacy_sequence = 0;
 uint32_t last_client_activity_ms = 0;
-char request_frame[128];
+char request_frame[256];
 size_t request_length = 0;
 bool request_overflow = false;
+bool ui_request = false;
+uint32_t ui_request_id = 0;
+
+struct JsonCursor {
+    JsonCursor(const char* input, size_t input_length)
+        : text(input), length(input_length), position(0) {}
+
+    void skipWhitespace() {
+        while (position < length &&
+               (text[position] == ' ' || text[position] == '\t' ||
+                text[position] == '\r' || text[position] == '\n')) {
+            ++position;
+        }
+    }
+
+    bool take(char expected) {
+        skipWhitespace();
+        if (position >= length || text[position] != expected) {
+            return false;
+        }
+        ++position;
+        return true;
+    }
+
+    bool stringEquals(const char* expected) {
+        skipWhitespace();
+        if (position >= length || text[position++] != '"') {
+            return false;
+        }
+        const size_t start = position;
+        while (position < length && text[position] != '"') {
+            if (text[position] == '\\' ||
+                static_cast<unsigned char>(text[position]) < 0x20) {
+                return false;
+            }
+            ++position;
+        }
+        if (position >= length) {
+            return false;
+        }
+        const size_t value_length = position - start;
+        ++position;
+        return value_length == strlen(expected) &&
+               memcmp(text + start, expected, value_length) == 0;
+    }
+
+    bool number(uint32_t& value) {
+        skipWhitespace();
+        if (position >= length || text[position] < '0' ||
+            text[position] > '9') {
+            return false;
+        }
+        value = 0;
+        do {
+            const uint8_t digit =
+                static_cast<uint8_t>(text[position++] - '0');
+            if (value > (UINT32_MAX - digit) / 10) {
+                return false;
+            }
+            value = value * 10 + digit;
+        } while (position < length &&
+                 text[position] >= '0' && text[position] <= '9');
+        return true;
+    }
+
+    bool time(uint16_t& minute, bool allow_end_of_day) {
+        skipWhitespace();
+        if (position + 7 > length || text[position++] != '"') {
+            return false;
+        }
+        const char* value = text + position;
+        if (value[5] != '"' || value[2] != ':' ||
+            value[0] < '0' || value[0] > '9' ||
+            value[1] < '0' || value[1] > '9' ||
+            value[3] < '0' || value[3] > '9' ||
+            value[4] < '0' || value[4] > '9') {
+            return false;
+        }
+        const uint8_t hour =
+            static_cast<uint8_t>((value[0] - '0') * 10 + value[1] - '0');
+        const uint8_t minute_part =
+            static_cast<uint8_t>((value[3] - '0') * 10 + value[4] - '0');
+        if (minute_part > 59 ||
+            hour > 24 ||
+            (hour == 24 && (!allow_end_of_day || minute_part != 0))) {
+            return false;
+        }
+        minute = static_cast<uint16_t>(hour * 60 + minute_part);
+        position += 6;
+        return true;
+    }
+
+    bool finished() {
+        skipWhitespace();
+        return position == length;
+    }
+
+    const char* text;
+    size_t length;
+    size_t position;
+};
+
+bool beginScheduleRequest(JsonCursor& json, const char* type) {
+    uint32_t version = 0;
+    return json.take('{') &&
+           json.stringEquals("v") && json.take(':') &&
+           json.number(version) && version == 2 &&
+           json.take(',') && json.stringEquals("type") &&
+           json.take(':') && json.stringEquals(type);
+}
+
+bool unwrapUiRequest(char* frame, size_t& length, uint32_t& id) {
+    JsonCursor json(frame, length);
+    if (!beginScheduleRequest(json, "ui") ||
+        !json.take(',') || !json.stringEquals("id") ||
+        !json.take(':') || !json.number(id) || id == 0 ||
+        !json.take(',') || !json.stringEquals("payload") ||
+        !json.take(':')) {
+        return false;
+    }
+    json.skipWhitespace();
+    if (json.position >= length || frame[json.position] != '{' ||
+        length < json.position + 3 || frame[length - 1] != '}' ||
+        frame[length - 2] != '}') {
+        return false;
+    }
+    length -= json.position + 1;
+    memmove(frame, frame + json.position, length);
+    frame[length] = '\0';
+    return true;
+}
+
+void sendResponse(const char* response) {
+    if (!ui_request) {
+        status_client.println(response);
+        return;
+    }
+    char wrapped[256];
+    const int written = snprintf(
+        wrapped, sizeof(wrapped),
+        "{\"v\":2,\"type\":\"ui_ack\",\"id\":%lu,\"payload\":%s}",
+        static_cast<unsigned long>(ui_request_id), response);
+    if (written < 0 || static_cast<size_t>(written) >= sizeof(wrapped)) {
+        Serial.println("UI response too long");
+        status_client.stop();
+        return;
+    }
+    status_client.println(wrapped);
+}
+
+bool parseScheduleRead(
+    const char* frame,
+    size_t length,
+    uint8_t& weekday) {
+    JsonCursor json(frame, length);
+    uint32_t value = 0;
+    if (!beginScheduleRequest(json, "get_schedule") ||
+        !json.take(',') || !json.stringEquals("weekday") ||
+        !json.take(':') || !json.number(value) || value > 6 ||
+        !json.take('}') || !json.finished()) {
+        return false;
+    }
+    weekday = static_cast<uint8_t>(value);
+    return true;
+}
+
+bool parseScheduleEdit(
+    const char* frame,
+    size_t length,
+    ScheduleRequest& request,
+    bool& too_many_periods) {
+    JsonCursor json(frame, length);
+    uint32_t weekday = 0;
+    if (!beginScheduleRequest(json, "schedule_edit") ||
+        !json.take(',') || !json.stringEquals("weekday") ||
+        !json.take(':') || !json.number(weekday) ||
+        weekday > UINT8_MAX ||
+        !json.take(',') || !json.stringEquals("periods") ||
+        !json.take(':') || !json.take('[')) {
+        return false;
+    }
+
+    request = {};
+    request.weekday = static_cast<uint8_t>(weekday);
+    too_many_periods = false;
+    if (!json.take(']')) {
+        do {
+            SchedulePeriod period = {};
+            if (!json.take('[') || !json.time(period.start_minute, false) ||
+                !json.take(',') || !json.time(period.end_minute, true) ||
+                !json.take(']')) {
+                return false;
+            }
+            bool duplicate = false;
+            for (uint8_t index = 0;
+                 index < request.period_count;
+                 ++index) {
+                if (request.periods[index].start_minute ==
+                        period.start_minute &&
+                    request.periods[index].end_minute ==
+                        period.end_minute) {
+                    duplicate = true;
+                }
+            }
+            if (!duplicate) {
+                if (request.period_count == max_periods_per_weekday) {
+                    too_many_periods = true;
+                } else if (!too_many_periods) {
+                    request.periods[request.period_count++] = period;
+                }
+            }
+            if (json.take(']')) {
+                break;
+            }
+            if (!json.take(',')) {
+                return false;
+            }
+        } while (true);
+    }
+    return json.take('}') && json.finished();
+}
+
+bool parseScheduleCopy(
+    const char* frame,
+    size_t length,
+    uint8_t& source_weekday,
+    uint8_t target_weekdays[7],
+    uint8_t& target_count) {
+    JsonCursor json(frame, length);
+    uint32_t source = 0;
+    if (!beginScheduleRequest(json, "schedule_copy") ||
+        !json.take(',') || !json.stringEquals("source_weekday") ||
+        !json.take(':') || !json.number(source) ||
+        source > UINT8_MAX ||
+        !json.take(',') || !json.stringEquals("target_weekdays") ||
+        !json.take(':') || !json.take('[')) {
+        return false;
+    }
+
+    source_weekday = static_cast<uint8_t>(source);
+    target_count = 0;
+    if (!json.take(']')) {
+        do {
+            uint32_t target = 0;
+            if (!json.number(target) || target > UINT8_MAX) {
+                return false;
+            }
+            bool duplicate = false;
+            for (uint8_t index = 0; index < target_count; ++index) {
+                duplicate = duplicate ||
+                    target_weekdays[index] == static_cast<uint8_t>(target);
+            }
+            if (!duplicate) {
+                if (target_count == 7) {
+                    return false;
+                }
+                target_weekdays[target_count++] =
+                    static_cast<uint8_t>(target);
+            }
+            if (json.take(']')) {
+                break;
+            }
+            if (!json.take(',')) {
+                return false;
+            }
+        } while (true);
+    }
+    return json.take('}') && json.finished();
+}
+
+bool newestRetainedScheduleSlot(
+    RetainedScheduleSlot& newest,
+    uint8_t& newest_index) {
+    bool found = false;
+    for (uint8_t index = 0; index < 2; ++index) {
+        RetainedScheduleSlot candidate[2] = {
+            retained_slots[index], {}
+        };
+        ScheduleState recovered;
+        if (recoverRetainedSchedule(candidate, recovered) &&
+            (!found || candidate[0].sequence > newest.sequence)) {
+            newest = candidate[0];
+            newest_index = index;
+            found = true;
+        }
+    }
+    return found;
+}
+
+struct LegacyScheduleRequest {
+    uint8_t weekday;
+    uint16_t start_minute;
+    uint16_t end_minute;
+};
+
+struct LegacyRetainedScheduleSlot {
+    uint32_t sequence;
+    uint16_t format_version;
+    LegacyScheduleRequest schedule;
+    uint32_t checksum;
+    uint8_t occupied;
+};
+
+static_assert(sizeof(LegacyRetainedScheduleSlot) == 20,
+              "Unexpected legacy retained schedule layout");
+
+uint32_t legacyScheduleChecksum(
+    const LegacyRetainedScheduleSlot& slot) {
+    uint32_t checksum = 2166136261u;
+    const uint32_t values[] = {
+        slot.sequence,
+        slot.format_version,
+        slot.schedule.weekday,
+        slot.schedule.start_minute,
+        slot.schedule.end_minute
+    };
+    for (uint8_t index = 0; index < 5; ++index) {
+        for (uint8_t byte = 0; byte < 4; ++byte) {
+            checksum ^= (values[index] >> (byte * 8)) & 0xff;
+            checksum *= 16777619u;
+        }
+    }
+    return checksum;
+}
+
+bool migrateLegacyScheduleSlots(
+    const LegacyRetainedScheduleSlot legacy_slots[2],
+    RetainedScheduleSlot migrated_slots[2]) {
+    migrated_slots[0] = {};
+    migrated_slots[1] = {};
+    bool migrated = false;
+    for (uint8_t index = 0; index < 2; ++index) {
+        const LegacyRetainedScheduleSlot& old_slot = legacy_slots[index];
+        if (old_slot.occupied != 1 ||
+            old_slot.format_version != 1 ||
+            old_slot.checksum != legacyScheduleChecksum(old_slot)) {
+            continue;
+        }
+        ScheduleRequest request = {};
+        request.weekday = old_slot.schedule.weekday;
+        request.period_count = 1;
+        request.periods[0] = {
+            old_slot.schedule.start_minute,
+            old_slot.schedule.end_minute
+        };
+        ScheduleState schedule;
+        if (submitScheduleRequest(schedule, request) !=
+            ScheduleRequestStatus::accepted) {
+            continue;
+        }
+        migrated_slots[index] =
+            makeRetainedScheduleSlot(old_slot.sequence, schedule);
+        migrated = true;
+    }
+    return migrated;
+}
+
+bool prepareRetainedScheduleSlot(
+    const ScheduleState& schedule,
+    RetainedScheduleSlot& replacement,
+    uint8_t& target_index) {
+    RetainedScheduleSlot previous = {};
+    uint8_t previous_index = 0;
+    const bool has_previous =
+        newestRetainedScheduleSlot(previous, previous_index);
+    target_index = has_previous
+        ? static_cast<uint8_t>(1 - previous_index)
+        : schedule_migrated_from_legacy ? 1 : 0;
+    if (target_index == 1 && !retained_clock_storage_ready) {
+        return false;
+    }
+
+    uint32_t sequence = has_previous
+        ? previous.sequence + 1
+        : schedule_migrated_from_legacy
+              ? migrated_legacy_sequence + 1
+              : 1;
+    replacement = makeRetainedScheduleSlot(sequence, schedule);
+    return true;
+}
 
 #ifdef ARDUINO
 mbed::FlashIAP retained_flash;
@@ -78,13 +462,47 @@ uint32_t retainedClockAddress(mbed::FlashIAP& flash) {
         flash.get_flash_start() + flash.get_flash_size();
     const uint32_t last_sector =
         flash.get_sector_size(flash_end - 1);
-    if (last_sector == 0 || flash_end - 2 * last_sector < flash.get_flash_start()) {
+    if (last_sector == 0 ||
+        flash_end - 3 * last_sector < flash.get_flash_start()) {
+        return 0;
+    }
+    return flash_end - 3 * last_sector;
+}
+
+uint32_t legacyRetainedClockAddress(mbed::FlashIAP& flash) {
+    const uint32_t flash_end =
+        flash.get_flash_start() + flash.get_flash_size();
+    const uint32_t last_sector =
+        flash.get_sector_size(flash_end - 1);
+    if (last_sector == 0 ||
+        flash_end - 2 * last_sector < flash.get_flash_start()) {
         return 0;
     }
     return flash_end - 2 * last_sector;
 }
 
+uint32_t retainedScheduleAddress(
+    mbed::FlashIAP& flash,
+    uint8_t slot_index) {
+    const uint32_t flash_end =
+        flash.get_flash_start() + flash.get_flash_size();
+    const uint32_t last_sector =
+        flash.get_sector_size(flash_end - 1);
+    const uint32_t sectors_from_end =
+        static_cast<uint32_t>(slot_index) + 1;
+    if (slot_index > 1 ||
+        last_sector == 0 ||
+        flash_end - (sectors_from_end + 1) * last_sector <
+            flash.get_flash_start()) {
+        return 0;
+    }
+    return flash_end - sectors_from_end * last_sector;
+}
+
+bool saveRetainedClock(const TrustedClockState& clock);
+
 void loadRetainedClock() {
+    retained_clock_storage_ready = false;
     if (retained_flash.init() != 0) {
         return;
     }
@@ -95,23 +513,55 @@ void loadRetainedClock() {
     }
     RetainedClockRecord record = {};
     retained_flash.read(&record, address, sizeof(record));
+    const bool current_record_valid =
+        record.magic == retained_clock_magic &&
+        record.format_version == retained_clock_format_version &&
+        record.clock.owner_confirmed &&
+        record.checksum == retainedClockChecksum(record);
+    if (current_record_valid) {
+        const CalendarClock clock = {
+            record.clock.year,
+            record.clock.month,
+            record.clock.day,
+            record.clock.weekday,
+            record.clock.minute_of_day
+        };
+        if (validateClockTrust(clock, record.clock, true) ==
+            ClockTrustStatus::trusted) {
+            trusted_clock = record.clock;
+        }
+        retained_clock_storage_ready = true;
+        retained_flash.deinit();
+        return;
+    }
+
+    const uint32_t legacy_address =
+        legacyRetainedClockAddress(retained_flash);
+    RetainedClockRecord legacy_record = {};
+    if (legacy_address != 0) {
+        retained_flash.read(
+            &legacy_record, legacy_address, sizeof(legacy_record));
+    }
     retained_flash.deinit();
-    if (record.magic != retained_clock_magic ||
-        record.format_version != retained_clock_format_version ||
-        !record.clock.owner_confirmed ||
-        record.checksum != retainedClockChecksum(record)) {
+
+    if (legacy_record.magic != retained_clock_magic ||
+        legacy_record.format_version != retained_clock_format_version ||
+        !legacy_record.clock.owner_confirmed ||
+        legacy_record.checksum != retainedClockChecksum(legacy_record)) {
+        retained_clock_storage_ready = true;
         return;
     }
     const CalendarClock clock = {
-        record.clock.year,
-        record.clock.month,
-        record.clock.day,
-        record.clock.weekday,
-        record.clock.minute_of_day
+        legacy_record.clock.year,
+        legacy_record.clock.month,
+        legacy_record.clock.day,
+        legacy_record.clock.weekday,
+        legacy_record.clock.minute_of_day
     };
-    if (validateClockTrust(clock, record.clock, true) ==
+    if (validateClockTrust(clock, legacy_record.clock, true) ==
         ClockTrustStatus::trusted) {
-        trusted_clock = record.clock;
+        trusted_clock = legacy_record.clock;
+        retained_clock_storage_ready = saveRetainedClock(trusted_clock);
     }
 }
 
@@ -143,6 +593,7 @@ bool saveRetainedClock(const TrustedClockState& clock) {
             return false;
         }
         retained_flash.deinit();
+        retained_clock_storage_ready = true;
         return true;
     }
     retained_flash.deinit();
@@ -157,16 +608,101 @@ void loadRetainedScheduleSlots() {
         retained_flash.get_flash_start() + retained_flash.get_flash_size();
     const uint32_t sector_size =
         retained_flash.get_sector_size(flash_end - 1);
+    const uint32_t latest_address =
+        retainedScheduleAddress(retained_flash, 0);
+    const uint32_t previous_address =
+        retainedScheduleAddress(retained_flash, 1);
     if (sector_size == 0 ||
-        flash_end - sector_size + sizeof(retained_slots) > flash_end) {
+        latest_address == 0 ||
+        previous_address == 0 ||
+        sizeof(RetainedScheduleSlot) > sector_size) {
         retained_flash.deinit();
         return;
     }
     retained_flash.read(
-        retained_slots,
-        flash_end - sector_size,
-        sizeof(retained_slots));
+        &retained_slots[0], latest_address, sizeof(retained_slots[0]));
+    retained_flash.read(
+        &retained_slots[1], previous_address, sizeof(retained_slots[1]));
+    ScheduleState recovered;
+    if (recoverRetainedSchedule(retained_slots, recovered)) {
+        retained_flash.deinit();
+        return;
+    }
+
+    if (latest_address != 0) {
+        LegacyRetainedScheduleSlot legacy_slots[2] = {};
+        RetainedScheduleSlot migrated_slots[2] = {};
+        retained_flash.read(
+            legacy_slots, latest_address, sizeof(legacy_slots));
+        if (migrateLegacyScheduleSlots(legacy_slots, migrated_slots) &&
+            recoverRetainedSchedule(migrated_slots, recovered)) {
+            migrated_legacy_schedule = recovered;
+            schedule_migrated_from_legacy = true;
+            migrated_legacy_sequence =
+                migrated_slots[0].sequence > migrated_slots[1].sequence
+                    ? migrated_slots[0].sequence
+                    : migrated_slots[1].sequence;
+        }
+    }
     retained_flash.deinit();
+}
+
+bool persistRetainedSchedule(const ScheduleState& schedule) {
+    RetainedScheduleSlot replacement = {};
+    uint8_t target_index = 0;
+    if (!prepareRetainedScheduleSlot(schedule, replacement, target_index)) {
+        return false;
+    }
+
+    if (retained_flash.init() != 0) {
+        return false;
+    }
+    const uint32_t address =
+        retainedScheduleAddress(retained_flash, target_index);
+    if (address == 0) {
+        retained_flash.deinit();
+        return false;
+    }
+    const uint32_t sector_size =
+        retained_flash.get_sector_size(address);
+    if (sector_size == 0 || sizeof(replacement) > sector_size) {
+        retained_flash.deinit();
+        return false;
+    }
+    const bool written =
+        retained_flash.erase(address, sector_size) == 0 &&
+        retained_flash.program(&replacement, address, sizeof(replacement)) == 0;
+    RetainedScheduleSlot verified = {};
+    if (written) {
+        retained_flash.read(&verified, address, sizeof(verified));
+    }
+    retained_flash.deinit();
+    RetainedScheduleSlot candidate[2] = {};
+    candidate[target_index] = verified;
+    ScheduleState verified_schedule;
+    if (!written ||
+        !recoverRetainedSchedule(candidate, verified_schedule) ||
+        verified.checksum != replacement.checksum) {
+        return false;
+    }
+    retained_slots[target_index] = verified;
+    schedule_migrated_from_legacy = false;
+    migrated_legacy_sequence = 0;
+    return true;
+}
+#endif
+
+#ifndef ARDUINO
+bool persistRetainedSchedule(const ScheduleState& schedule) {
+    RetainedScheduleSlot replacement = {};
+    uint8_t target_index = 0;
+    if (!prepareRetainedScheduleSlot(schedule, replacement, target_index)) {
+        return false;
+    }
+    retained_slots[target_index] = replacement;
+    schedule_migrated_from_legacy = false;
+    migrated_legacy_sequence = 0;
+    return true;
 }
 #endif
 
@@ -182,7 +718,7 @@ void reevaluateConfirmedClock() {
         return;
     }
     const Decision decision = evaluate({
-        retained_schedule.configured,
+        retained_schedule.configured == 1,
         retained_schedule,
         {ClockStatus::valid,
          confirmed_clock.weekday,
@@ -239,17 +775,62 @@ void refreshClockFromRtc() {
     reevaluateConfirmedClock();
 }
 
+bool persistAndApplySchedule(const ScheduleState& candidate);
+
+bool applyScheduleEdit(const ScheduleRequest& request, bool too_many_periods) {
+    if (too_many_periods) {
+        return false;
+    }
+    ScheduleState candidate = retained_schedule;
+    if (submitScheduleRequest(candidate, request) !=
+        ScheduleRequestStatus::accepted) {
+        return false;
+    }
+    return persistAndApplySchedule(candidate);
+}
+
+bool applyScheduleCopy(
+    uint8_t source_weekday,
+    const uint8_t target_weekdays[7],
+    uint8_t target_count) {
+    ScheduleState candidate = retained_schedule;
+    if (copyScheduleWeekdays(
+            candidate,
+            source_weekday,
+            target_weekdays,
+            target_count) != ScheduleRequestStatus::accepted) {
+        return false;
+    }
+    return persistAndApplySchedule(candidate);
+}
+
+bool persistAndApplySchedule(const ScheduleState& candidate) {
+    if (!persistRetainedSchedule(candidate)) {
+        return false;
+    }
+    retained_schedule = candidate;
+    if (clock_confirmed) {
+        reevaluateConfirmedClock();
+    }
+    return true;
+}
+
 }
 
 void setup() {
     Serial.begin(115200);
 #ifdef ARDUINO
-    loadRetainedScheduleSlots();
     loadRetainedClock();
+    loadRetainedScheduleSlots();
 #endif
     if (!recoverRetainedSchedule(retained_slots, retained_schedule)) {
-        opta_recovery_fault =
-            RecoveryFaultStatus::persisted_state_unavailable;
+        if (schedule_migrated_from_legacy) {
+            retained_schedule = migrated_legacy_schedule;
+            opta_recovery_fault = RecoveryFaultStatus::clock_unavailable;
+        } else {
+            opta_recovery_fault =
+                RecoveryFaultStatus::persisted_state_unavailable;
+        }
     } else {
         opta_recovery_fault = RecoveryFaultStatus::clock_unavailable;
     }
@@ -288,6 +869,18 @@ void loop() {
         if (byte == '\n') {
             if (!request_overflow) {
                 request_frame[request_length] = '\0';
+                ui_request = false;
+                ui_request_id = 0;
+                if (strncmp(request_frame, "{\"v\":2,\"type\":\"ui\",", 19) == 0) {
+                    if (!unwrapUiRequest(request_frame, request_length, ui_request_id)) {
+                        Serial.println("Invalid UI request");
+                        status_client.stop();
+                        request_length = 0;
+                        request_overflow = false;
+                        return;
+                    }
+                    ui_request = true;
+                }
                 String request(request_frame);
                 request.trim();
                 if (request == "{\"v\":2,\"type\":\"get_status\"}") {
@@ -350,7 +943,60 @@ void loop() {
                     }
                     strncat(response, "}",
                             sizeof(response) - strlen(response) - 1);
-                    status_client.println(response);
+                    sendResponse(response);
+                } else if (strstr(request.c_str(), "\"get_schedule\"") != nullptr) {
+                    uint8_t weekday = 0;
+                    if (!parseScheduleRead(
+                            request.c_str(), request.length(), weekday)) {
+                        sendResponse(
+                            "{\"v\":2,\"type\":\"schedule_day\",\"result\":\"REJECTED\"}");
+                    } else {
+                        char response[192];
+                        size_t used = snprintf(
+                            response, sizeof(response),
+                            "{\"v\":2,\"type\":\"schedule_day\",\"weekday\":%u,"
+                            "\"configured\":%s,\"periods\":[",
+                            weekday,
+                            retained_schedule.configured ? "true" : "false");
+                        const ScheduleDay& day = retained_schedule.weekdays[weekday];
+                        for (uint8_t index = 0; index < day.period_count; ++index) {
+                            const SchedulePeriod& period = day.periods[index];
+                            used += snprintf(
+                                response + used, sizeof(response) - used,
+                                "%s[\"%02u:%02u\",\"%02u:%02u\"]",
+                                index ? "," : "",
+                                period.start_minute / 60, period.start_minute % 60,
+                                period.end_minute / 60, period.end_minute % 60);
+                        }
+                        snprintf(response + used, sizeof(response) - used, "]}");
+                        sendResponse(response);
+                    }
+                } else if (strstr(request.c_str(), "\"schedule_edit\"") != nullptr) {
+                    ScheduleRequest edit = {};
+                    bool too_many_periods = false;
+                    const bool parsed = parseScheduleEdit(
+                        request.c_str(), request.length(), edit,
+                        too_many_periods);
+                    const bool applied = parsed &&
+                        applyScheduleEdit(edit, too_many_periods);
+                    sendResponse(
+                        applied
+                            ? "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"APPLIED\"}"
+                            : "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"REJECTED\"}");
+                } else if (strstr(request.c_str(), "\"schedule_copy\"") != nullptr) {
+                    uint8_t source_weekday = 0;
+                    uint8_t target_weekdays[7] = {};
+                    uint8_t target_count = 0;
+                    const bool parsed = parseScheduleCopy(
+                        request.c_str(), request.length(), source_weekday,
+                        target_weekdays, target_count);
+                    const bool applied = parsed &&
+                        applyScheduleCopy(
+                            source_weekday, target_weekdays, target_count);
+                    sendResponse(
+                        applied
+                            ? "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"APPLIED\"}"
+                            : "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"REJECTED\"}");
                 } else {
                     unsigned int year = 0;
                     unsigned int month = 0;
@@ -390,7 +1036,7 @@ void loop() {
                             applied = saveRetainedClock(candidate_trusted);
 #endif
                             if (!applied) {
-                                status_client.println(
+                                sendResponse(
                                     "{\"v\":2,\"type\":\"confirm_time_ack\","
                                     "\"result\":\"REJECTED\"}");
                             } else {
@@ -411,17 +1057,17 @@ void loop() {
                             const time_t epoch = mktime(&calendar);
                             set_time(epoch);
                             reevaluateConfirmedClock();
-                            status_client.println(
+                            sendResponse(
                                 "{\"v\":2,\"type\":\"confirm_time_ack\","
                                 "\"result\":\"APPLIED\"}");
                             }
                         } else {
-                            status_client.println(
+                            sendResponse(
                                 "{\"v\":2,\"type\":\"confirm_time_ack\","
                                 "\"result\":\"REJECTED\"}");
                         }
                     } else {
-                        status_client.println(
+                        sendResponse(
                             "{\"v\":2,\"type\":\"confirm_time_ack\","
                             "\"result\":\"REJECTED\"}");
                     }
