@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="Linux-c++"
+	tests="4"
+	failures="0"
+	disabled="0"
+	skipped="0"
+	hostname="toma"
+	time="0"
+	timestamp="2026-12-29T14:31:34"
+	>
+	<testcase name="control_tests" classname="control_tests" time="0.00251574" status="run">
+		<properties/>
+		<system-out>/home/ruggero/Arduino/WaterPumpSwitch/tests/native/ControlTests.cpp:755:testScheduleIsActiveAtStartAndInactiveAtEnd:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/ControlTests.cpp:756:testRejectedRequestPreservesAcceptedSchedule:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/ControlTests.cpp:757:testMultiplePeriodsDeduplicateAndOverlapAsOneUnion:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/ControlTests.cpp:758:testOvernightPeriodIncludesNextDayAndWrapsSundayToMonday:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/ControlTests.cpp:759:testWeekdayEditAndCopyReplaceCompleteSetsOnly:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/ControlTests.cpp:760:testInvalidPeriodAndCapacityLeaveWeekdayUnchanged:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/ControlTests.cpp:761:testOverrideTakesPrecedenceOverSchedule:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/ControlTests.cpp:762:testMaintenanceBypassAndRemovalAcknowledgementProtectRelayCommand:PASS
+/home/rug...
+[This part of the test output was removed since it exceeds the threshold of 1024 bytes.]
+</system-out>
+	</testcase>
+	<testcase name="giga_sketch_tests" classname="giga_sketch_tests" time="0.00253141" status="run">
+		<properties/>
+		<system-out>/home/ruggero/Arduino/WaterPumpSwitch/tests/native/GigaSketchTests.cpp:334:testReconnectsWifiAndWaitsForAcknowledgedStatus:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/GigaSketchTests.cpp:335:testOwnerCanSendConfirmedTimeThroughGiga:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/GigaSketchTests.cpp:336:testOwnerCanEditScheduleAndSeeOptaAcknowledgement:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/GigaSketchTests.cpp:337:testScheduleReadbackIsPrintedWithSerialLineEndings:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/GigaSketchTests.cpp:338:testMaintenanceBypassStatusIsPrintedForActiveAndRemovalPending:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/GigaSketchTests.cpp:339:testExtendedStatusWithOverrideFitsReceiveFrame:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/GigaSketchTests.cpp:340:testUiEnvelopeRequiresValidRequestIdentity:PASS
+
+-----------------------
+7 Tests 0 Failures 0 Ignored 
+OK
+</system-out>
+	</testcase>
+	<testcase name="giga_touch_ui_tests" classname="giga_touch_ui_tests" time="0.00238349" status="run">
+		<properties/>
+		<system-out>/home/ruggero/Arduino/WaterPumpSwitch/tests/native/GigaTouchUiTests.cpp:480:testLandscapeRawTouchOpensSchedule:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/GigaTouchUiTests.cpp:481:testOutOfRangeTouchIsIgnored:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/GigaTouchUiTests.cpp:482:testOverrideRequiresAvailableSchedule:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/GigaTouchUiTests.cpp:483:testHeldTouchDoesNotConfirmClock:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/GigaTouchUiTests.cpp:484:testEditRequiresReadAndMatchingAcknowledgement:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/GigaTouchUiTests.cpp:485:testUnconfiguredScheduleNeedsExplicitInitialization:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/GigaTouchUiTests.cpp:486:testClockConfirmationComputesWeekday:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/GigaTouchUiTests.cpp:487:testCopyReplacesOnlySelectedDestinationsAfterConfirmation:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/nat...
+[This part of the test output was removed since it exceeds the threshold of 1024 bytes.]
+</system-out>
+	</testcase>
+	<testcase name="opta_sketch_tests" classname="opta_sketch_tests" time="0.0030076" status="run">
+		<properties/>
+		<system-out>/home/ruggero/Arduino/WaterPumpSwitch/tests/native/OptaSketchTests.cpp:748:testStartsAccessPointAtStaticAddress:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/OptaSketchTests.cpp:749:testOwnerClockCorrectionReturnsAppliedOrRejected:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/OptaSketchTests.cpp:750:testScheduleTracksRtcWithoutConnectedClient:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/OptaSketchTests.cpp:751:testNextTransitionAtMidnightUsesNextDate:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/OptaSketchTests.cpp:752:testManualOverrideApplyReplaceCancelAndExpire:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/OptaSketchTests.cpp:753:testManualOverrideIsDiscardedByRestart:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/OptaSketchTests.cpp:754:testScheduleEditCopyAndRejectAreAcknowledgedEndToEnd:PASS
+/home/ruggero/Arduino/WaterPumpSwitch/tests/native/OptaSketchTests.cpp:755:testScheduleChangeCancelsOverrideOnlyAfterPersistentChange:PASS
+/home/ruggero/Ar...
+[This part of the test output was removed since it exceeds the threshold of 1024 bytes.]
+</system-out>
+	</testcase>
+</testsuite>

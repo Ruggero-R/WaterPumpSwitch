@@ -393,3 +393,10 @@ Keep test reports, source/configuration records and the commissioning record
 in this repository. Record final live observations in a comment on issue
 #10. Update the unresolved-risk register rather than deleting or overwriting
 it.
+
+Issue 20 software and build evidence is retained under
+[`docs/evidence/`](./evidence/). Run
+[`scripts/retain-validation-evidence.sh`](../scripts/retain-validation-evidence.sh)
+after native or board-profile changes to refresh configuration, build, and
+CTest records. Direct-Wi-Fi and commissioning observations must be recorded
+separately and must not be inferred from a passing software suite.

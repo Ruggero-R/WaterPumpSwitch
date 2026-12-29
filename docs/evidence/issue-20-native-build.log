@@ -1,0 +1,6 @@
+[ 15%] Built target water_pump_control
+[ 30%] Built target unity
+[ 46%] Built target control_tests
+[ 61%] Built target giga_sketch_tests
+[ 84%] Built target giga_touch_ui_tests
+[100%] Built target opta_sketch_tests
