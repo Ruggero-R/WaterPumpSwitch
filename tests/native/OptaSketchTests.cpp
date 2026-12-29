@@ -77,11 +77,16 @@ void resetOptaState() {
     clock_confirmed = false;
     retained_clock_storage_ready = true;
     manual_override = {};
+    opta_bypass_status = MaintenanceBypassStatus::none;
     schedule_migrated_from_legacy = false;
     migrated_legacy_schedule = ScheduleState();
     migrated_legacy_sequence = 0;
     opta_relay_command = RelayCommand::off;
     opta_recovery_fault = RecoveryFaultStatus::persisted_state_unavailable;
+    opta_bypass_button_pressed = false;
+    opta_bypass_press_started_ms = 0;
+    opta_bypass_long_press_active = false;
+    opta_bypass_status = MaintenanceBypassStatus::none;
     request_length = 0;
     request_overflow = false;
 }
@@ -653,6 +658,57 @@ void testLegacyRetainedScheduleMigratesWithoutChangingItsMeaning() {
     TEST_ASSERT_FALSE(migrateLegacyScheduleSlots(old_slots, migrated));
 }
 
+void testUserButtonLongPressActivatesAndReleasePendingAcknowledgement() {
+    resetOptaState();
+    refreshMaintenanceBypassButton(true, 100);
+    TEST_ASSERT_EQUAL_INT(
+        MaintenanceBypassStatus::none, opta_bypass_status);
+    refreshMaintenanceBypassButton(true, 5099);
+    TEST_ASSERT_EQUAL_INT(
+        MaintenanceBypassStatus::none, opta_bypass_status);
+    refreshMaintenanceBypassButton(true, 5100);
+    TEST_ASSERT_EQUAL_INT(
+        MaintenanceBypassStatus::active, opta_bypass_status);
+    refreshMaintenanceBypassButton(false, 5200);
+    TEST_ASSERT_EQUAL_INT(
+        MaintenanceBypassStatus::removal_pending_ack, opta_bypass_status);
+}
+
+void testMaintenanceBypassRequiresRemovalAcknowledgement() {
+    resetOptaState();
+    retained_slots[0] =
+        makeRetainedScheduleSlot(1, scheduleWithPeriod(1, 540, 600));
+    setup();
+    fakeNetwork.incoming_client = true;
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"confirm_time\",\"year\":2026,"
+        "\"month\":12,\"day\":28,\"weekday\":1,\"minute\":550}\n";
+    loop();
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"bypass_feedback\",\"active\":true}\n";
+    loop();
+    TEST_ASSERT_EQUAL_INT(
+        MaintenanceBypassStatus::active, opta_bypass_status);
+    TEST_ASSERT_EQUAL_INT(RelayCommand::on, opta_relay_command);
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"bypass_feedback\",\"active\":false}\n";
+    loop();
+    TEST_ASSERT_EQUAL_INT(
+        MaintenanceBypassStatus::removal_pending_ack, opta_bypass_status);
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"acknowledge_bypass\"}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"bypass_ack\",\"result\":\"APPLIED\"}",
+        fakeNetwork.request.c_str());
+    TEST_ASSERT_EQUAL_INT(
+        MaintenanceBypassStatus::none, opta_bypass_status);
+    TEST_ASSERT_EQUAL_INT(RelayCommand::on, opta_relay_command);
+}
+
 void testScheduleReplacementPreparesInactiveSlotAndPreservesLegacyCopy() {
     resetOptaState();
     retained_slots[0] =
@@ -700,6 +756,8 @@ int main() {
     RUN_TEST(testScheduleReadReportsAcceptedDataWithoutChangingIt);
     RUN_TEST(testUiResponsesCarryRequestIdentityWithoutChangingSerialResponses);
     RUN_TEST(testLegacyRetainedScheduleMigratesWithoutChangingItsMeaning);
+    RUN_TEST(testUserButtonLongPressActivatesAndReleasePendingAcknowledgement);
+    RUN_TEST(testMaintenanceBypassRequiresRemovalAcknowledgement);
     RUN_TEST(testScheduleReplacementPreparesInactiveSlotAndPreservesLegacyCopy);
     return UNITY_END();
 }

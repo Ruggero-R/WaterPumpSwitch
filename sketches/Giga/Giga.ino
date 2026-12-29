@@ -40,6 +40,7 @@ StatusSnapshot giga_status_snapshot = {
     RecoveryFaultStatus::none,
     PumpOperationConfirmation::unconfirmed,
     ClockDisplayStatus::untrusted,
+    MaintenanceBypassStatus::none,
     {false, {0, 0, 0, 0, 0}, RelayCommand::off}
 };
 GigaClockCorrectionState giga_clock_correction;
@@ -203,6 +204,19 @@ void printGigaStatus(CommunicationStatus status) {
         } else {
             Serial.println("Unconfirmed");
         }
+    }
+
+    Serial.print("Maintenance bypass: ");
+    if (!giga_status.has_acknowledged_status) {
+        Serial.println("Unknown");
+    } else if (giga_status_snapshot.bypass_status ==
+               MaintenanceBypassStatus::active) {
+        Serial.println("Active");
+    } else if (giga_status_snapshot.bypass_status ==
+               MaintenanceBypassStatus::removal_pending_ack) {
+        Serial.println("Removal pending acknowledgement");
+    } else {
+        Serial.println("None");
     }
 
     Serial.print("Manual override: ");
@@ -422,6 +436,7 @@ void loop() {
                     RecoveryFaultStatus::none,
                     PumpOperationConfirmation::unconfirmed,
                     ClockDisplayStatus::untrusted,
+                    MaintenanceBypassStatus::none,
                     {false, {0, 0, 0, 0, 0}, RelayCommand::off}
                 };
                 if (!response_overflow &&
@@ -433,6 +448,7 @@ void loop() {
                         giga_status_snapshot.next_transition;
                     const bool changed =
                         snapshot.relay_command != giga_status_snapshot.relay_command ||
+                        snapshot.bypass_status != giga_status_snapshot.bypass_status ||
                         snapshot.fault != giga_status_snapshot.fault ||
                         snapshot.pump_operation != giga_status_snapshot.pump_operation ||
                         snapshot.clock_status != giga_status_snapshot.clock_status ||

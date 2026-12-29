@@ -65,6 +65,12 @@ enum class ClockDisplayStatus : uint8_t {
     trusted
 };
 
+enum class MaintenanceBypassStatus : uint8_t {
+    none,
+    active,
+    removal_pending_ack
+};
+
 struct NextScheduleTransition {
     bool has_transition;
     CalendarClock clock;
@@ -76,6 +82,7 @@ struct StatusSnapshot {
     RecoveryFaultStatus fault;
     PumpOperationConfirmation pump_operation;
     ClockDisplayStatus clock_status;
+    MaintenanceBypassStatus bypass_status;
     NextScheduleTransition next_transition;
     bool has_current_clock;
     CalendarClock current_clock;
@@ -177,6 +184,8 @@ struct DecisionContext {
     ScheduleState schedule;
     ClockSnapshot clock;
     OverrideMode override_mode;
+    MaintenanceBypassStatus bypass_status;
+    RelayCommand last_relay_command;
 };
 
 enum class DecisionStatus : uint8_t {

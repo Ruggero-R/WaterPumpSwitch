@@ -25,7 +25,7 @@ private:
     };
     enum class Pending : uint8_t {
         none, read_day, save, copy, clock, override_preview, override,
-        cancel_override
+        cancel_override, acknowledge_bypass
     };
 
     void draw();
@@ -38,6 +38,7 @@ private:
     void sendOverride();
     void sendOverrideRequest(bool preview);
     void sendCancelOverride();
+    void sendAcknowledgeBypass();
     bool send(const char* payload, Pending kind);
     void message(const char* text);
 

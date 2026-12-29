@@ -34,6 +34,11 @@ TrustedClockState trusted_clock = {false, 0, 0, 0, 0, 0};
 bool clock_confirmed = false;
 bool retained_clock_storage_ready = true;
 ManualOverrideState manual_override = {};
+MaintenanceBypassStatus opta_bypass_status =
+    MaintenanceBypassStatus::none;
+bool opta_bypass_button_pressed = false;
+uint32_t opta_bypass_press_started_ms = 0;
+bool opta_bypass_long_press_active = false;
 bool schedule_migrated_from_legacy = false;
 ScheduleState migrated_legacy_schedule;
 uint32_t migrated_legacy_sequence = 0;
@@ -846,6 +851,9 @@ bool persistRetainedSchedule(const ScheduleState& schedule) {
 #endif
 
 void reevaluateConfirmedClock() {
+    if (opta_bypass_status != MaintenanceBypassStatus::none) {
+        return;
+    }
     if (!clock_confirmed) {
         return;
     }
@@ -863,7 +871,9 @@ void reevaluateConfirmedClock() {
         {ClockStatus::valid,
          confirmed_clock.weekday,
          confirmed_clock.minute_of_day},
-        manual_override.active ? manual_override.mode : OverrideMode::none
+        manual_override.active ? manual_override.mode : OverrideMode::none,
+        opta_bypass_status,
+        opta_relay_command
     });
     opta_relay_command = decision.command;
     if (decision.status == DecisionStatus::ready) {
@@ -890,12 +900,17 @@ bool sameLocalMinute(
 }
 
 bool manualOverrideAvailable() {
+    if (opta_bypass_status != MaintenanceBypassStatus::none) {
+        return false;
+    }
     return evaluate({
         retained_schedule.configured == 1,
         retained_schedule,
         {ClockStatus::valid, confirmed_clock.weekday,
          confirmed_clock.minute_of_day},
-        OverrideMode::none
+        OverrideMode::none,
+        opta_bypass_status,
+        opta_relay_command
     }).status == DecisionStatus::ready;
 }
 
@@ -970,7 +985,9 @@ bool applyManualOverride(
         retained_schedule,
         {ClockStatus::valid, confirmed_clock.weekday,
          confirmed_clock.minute_of_day},
-        candidate.active ? candidate.mode : OverrideMode::none
+        candidate.active ? candidate.mode : OverrideMode::none,
+        opta_bypass_status,
+        opta_relay_command
     });
     if (decision.status != DecisionStatus::ready) {
         reason = RequestRejectionReason::override_unavailable;
@@ -1109,6 +1126,9 @@ void setup() {
     Serial.begin(115200);
     manual_override = {};
 #ifdef ARDUINO
+    pinMode(BTN_USER, INPUT_PULLUP);
+#endif
+#ifdef ARDUINO
     loadRetainedClock();
     loadRetainedScheduleSlots();
 #endif
@@ -1134,7 +1154,32 @@ void setup() {
     status_server.begin();
 }
 
+void refreshMaintenanceBypassButton(bool pressed, uint32_t now_ms) {
+    if (pressed && !opta_bypass_button_pressed) {
+        opta_bypass_press_started_ms = now_ms;
+        opta_bypass_long_press_active = false;
+    }
+    if (pressed &&
+        !opta_bypass_long_press_active &&
+        now_ms - opta_bypass_press_started_ms >= 5000) {
+        opta_bypass_status = MaintenanceBypassStatus::active;
+        opta_bypass_long_press_active = true;
+    }
+    if (!pressed &&
+        opta_bypass_button_pressed &&
+        opta_bypass_long_press_active &&
+        opta_bypass_status == MaintenanceBypassStatus::active) {
+        opta_bypass_status =
+            MaintenanceBypassStatus::removal_pending_ack;
+    }
+    opta_bypass_button_pressed = pressed;
+}
+
 void loop() {
+#ifdef ARDUINO
+    refreshMaintenanceBypassButton(
+        digitalRead(BTN_USER) == LOW, millis());
+#endif
     refreshClockFromRtc();
     if (!status_client.connected()) {
         status_client = status_server.accept();
@@ -1172,7 +1217,36 @@ void loop() {
                 }
                 String request(request_frame);
                 request.trim();
-                if (request == "{\"v\":2,\"type\":\"get_status\"}") {
+                if (strstr(request.c_str(),
+                           "\"type\":\"maintenance_bypass_feedback\"") != nullptr ||
+                    strstr(request.c_str(),
+                           "\"type\":\"bypass_feedback\"") != nullptr) {
+                    const bool active =
+                        strstr(request.c_str(), "\"active\":true") != nullptr;
+                    if (active) {
+                        opta_bypass_status = MaintenanceBypassStatus::active;
+                    } else if (opta_bypass_status ==
+                               MaintenanceBypassStatus::active) {
+                        opta_bypass_status =
+                            MaintenanceBypassStatus::removal_pending_ack;
+                    }
+                    reevaluateConfirmedClock();
+                    sendResponse(
+                        "{\"v\":2,\"type\":\"bypass_ack\",\"result\":\"APPLIED\"}");
+                } else if (strstr(request.c_str(),
+                                  "\"type\":\"acknowledge_bypass\"") != nullptr ||
+                           strstr(request.c_str(),
+                                  "\"type\":\"bypass_ack\"") != nullptr ||
+                           strstr(request.c_str(),
+                                  "\"type\":\"ack_bypass\"") != nullptr) {
+                    if (opta_bypass_status ==
+                        MaintenanceBypassStatus::removal_pending_ack) {
+                        opta_bypass_status = MaintenanceBypassStatus::none;
+                        reevaluateConfirmedClock();
+                    }
+                    sendResponse(
+                        "{\"v\":2,\"type\":\"bypass_ack\",\"result\":\"APPLIED\"}");
+                } else if (request == "{\"v\":2,\"type\":\"get_status\"}") {
                     const char* relay =
                         opta_relay_command == RelayCommand::on ? "ON" : "OFF";
                     const char* fault =
@@ -1266,6 +1340,20 @@ void loop() {
                                 ? "ON"
                                 : "OFF");
                         strncat(response, next_fields,
+                                sizeof(response) - strlen(response) - 1);
+                    }
+                    if (opta_bypass_status != MaintenanceBypassStatus::none) {
+                        const char* bypass_status =
+                            opta_bypass_status == MaintenanceBypassStatus::active
+                                ? "ACTIVE"
+                                : "REMOVAL_PENDING_ACK";
+                        char bypass_fields[48];
+                        snprintf(
+                            bypass_fields,
+                            sizeof(bypass_fields),
+                            ",\"bypass_status\":\"%s\"",
+                            bypass_status);
+                        strncat(response, bypass_fields,
                                 sizeof(response) - strlen(response) - 1);
                     }
                     strncat(response, "}",

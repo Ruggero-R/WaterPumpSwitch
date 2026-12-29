@@ -256,6 +256,33 @@ void testScheduleReadbackIsPrintedWithSerialLineEndings() {
             "\"configured\":true,\"periods\":[[\"08:00\",\"09:00\"]]}"));
 }
 
+void testMaintenanceBypassStatusIsPrintedForActiveAndRemovalPending() {
+    fakeNetwork = FakeNetwork();
+    setup();
+    fakeNetwork.now_ms = 1000;
+    fakeNetwork.response =
+        "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"NONE\","
+        "\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"TRUSTED\","
+        "\"next_present\":false,\"bypass_status\":\"ACTIVE\"}\n";
+    loop();
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fakeNetwork.serial_output.find(
+            "Maintenance bypass: Active"));
+
+    fakeNetwork.response =
+        "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"NONE\","
+        "\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"TRUSTED\","
+        "\"next_present\":false,"
+        "\"bypass_status\":\"REMOVAL_PENDING_ACK\"}\n";
+    fakeNetwork.now_ms = 2001;
+    loop();
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fakeNetwork.serial_output.find(
+            "Maintenance bypass: Removal pending acknowledgement"));
+}
+
 void testExtendedStatusWithOverrideFitsReceiveFrame() {
     fakeNetwork = FakeNetwork();
     setup();
@@ -308,6 +335,7 @@ int main() {
     RUN_TEST(testOwnerCanSendConfirmedTimeThroughGiga);
     RUN_TEST(testOwnerCanEditScheduleAndSeeOptaAcknowledgement);
     RUN_TEST(testScheduleReadbackIsPrintedWithSerialLineEndings);
+    RUN_TEST(testMaintenanceBypassStatusIsPrintedForActiveAndRemovalPending);
     RUN_TEST(testExtendedStatusWithOverrideFitsReceiveFrame);
     RUN_TEST(testUiEnvelopeRequiresValidRequestIdentity);
     return UNITY_END();
