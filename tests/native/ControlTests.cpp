@@ -336,10 +336,13 @@ void testScheduleAcknowledgementParsingIsExplicit() {
     TEST_ASSERT_EQUAL_INT(ScheduleRequestResult::applied, result);
 
     const char rejected[] =
-        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"REJECTED\"}";
+        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"REJECTED\","
+        "\"reason\":\"invalid_schedule\"}";
+    RequestRejectionReason reason = RequestRejectionReason::none;
     TEST_ASSERT_TRUE(parseScheduleRequestAckV2(
-        rejected, sizeof(rejected) - 1, result));
+        rejected, sizeof(rejected) - 1, result, &reason));
     TEST_ASSERT_EQUAL_INT(ScheduleRequestResult::rejected, result);
+    TEST_ASSERT_EQUAL_INT(RequestRejectionReason::invalid_schedule, reason);
     const char malformed[] =
         "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"MAYBE\"}";
     TEST_ASSERT_FALSE(parseScheduleRequestAckV2(
@@ -676,15 +679,22 @@ void testInvalidOverrideRequestsDoNotChangeActiveState() {
 
 void testManualOverrideAcknowledgementParsingIsExplicit() {
     ScheduleRequestResult result = ScheduleRequestResult::unconfirmed;
+    RequestRejectionReason reason = RequestRejectionReason::none;
     const char applied[] =
         "{\"v\":2,\"type\":\"override_ack\",\"result\":\"APPLIED\"}\n";
     TEST_ASSERT_TRUE(parseManualOverrideAckV2(
         applied, sizeof(applied) - 1, result));
     TEST_ASSERT_EQUAL_INT(ScheduleRequestResult::applied, result);
-    const char invalid[] =
+    const char rejected[] =
+        "{\"v\":2,\"type\":\"override_ack\",\"result\":\"REJECTED\","
+        "\"reason\":\"preview_mismatch\"}";
+    const char unknown[] =
         "{\"v\":2,\"type\":\"override_ack\",\"result\":\"UNKNOWN\"}";
     TEST_ASSERT_FALSE(parseManualOverrideAckV2(
-        invalid, sizeof(invalid) - 1, result));
+        unknown, sizeof(unknown) - 1, result));
+    TEST_ASSERT_TRUE(parseManualOverrideAckV2(
+        rejected, sizeof(rejected) - 1, result, &reason));
+    TEST_ASSERT_EQUAL_INT(RequestRejectionReason::preview_mismatch, reason);
 
     OverridePreviewResult preview = OverridePreviewResult::unconfirmed;
     CalendarClock end = {};
@@ -696,10 +706,10 @@ void testManualOverrideAcknowledgementParsingIsExplicit() {
         ready, sizeof(ready) - 1, preview, end));
     TEST_ASSERT_EQUAL_INT(OverridePreviewResult::ready, preview);
     TEST_ASSERT_EQUAL_UINT8(29, end.day);
-    const char rejected[] =
+    const char preview_rejected[] =
         "{\"v\":2,\"type\":\"override_preview\",\"result\":\"REJECTED\"}";
     TEST_ASSERT_TRUE(parseManualOverridePreviewV2(
-        rejected, sizeof(rejected) - 1, preview, end));
+        preview_rejected, sizeof(preview_rejected) - 1, preview, end));
     TEST_ASSERT_EQUAL_INT(OverridePreviewResult::rejected, preview);
 }
 

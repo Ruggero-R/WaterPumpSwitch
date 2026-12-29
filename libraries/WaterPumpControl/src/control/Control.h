@@ -147,6 +147,20 @@ enum class ScheduleRequestResult : uint8_t {
     rejected
 };
 
+enum class RequestRejectionReason : uint8_t {
+    none,
+    unknown,
+    invalid_request,
+    invalid_schedule,
+    too_many_periods,
+    invalid_targets,
+    storage_unavailable,
+    clock_changed,
+    override_unavailable,
+    preview_mismatch,
+    invalid_override
+};
+
 enum class ClockStatus : uint8_t {
     valid,
     unavailable
@@ -217,7 +231,8 @@ ScheduleRequestStatus copyScheduleWeekdays(
 bool parseScheduleRequestAckV2(
     const char* frame,
     uint16_t length,
-    ScheduleRequestResult& result);
+    ScheduleRequestResult& result,
+    RequestRejectionReason* reason = nullptr);
 
 bool parseScheduleDayResponseV2(
     const char* frame,
@@ -240,7 +255,10 @@ bool parseStatusResponseV2(
 bool parseManualOverrideAckV2(
     const char* frame,
     uint16_t length,
-    ScheduleRequestResult& result);
+    ScheduleRequestResult& result,
+    RequestRejectionReason* reason = nullptr);
+
+const char* requestRejectionReasonToken(RequestRejectionReason reason);
 
 bool parseManualOverridePreviewV2(
     const char* frame,

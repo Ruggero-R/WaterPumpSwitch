@@ -743,10 +743,39 @@ bool parseStatusResponseV2(
     return true;
 }
 
-bool parseManualOverrideAckV2(
+const char* requestRejectionReasonToken(RequestRejectionReason reason) {
+    switch (reason) {
+        case RequestRejectionReason::invalid_request:
+            return "invalid_request";
+        case RequestRejectionReason::invalid_schedule:
+            return "invalid_schedule";
+        case RequestRejectionReason::too_many_periods:
+            return "too_many_periods";
+        case RequestRejectionReason::invalid_targets:
+            return "invalid_targets";
+        case RequestRejectionReason::storage_unavailable:
+            return "storage_unavailable";
+        case RequestRejectionReason::clock_changed:
+            return "clock_changed";
+        case RequestRejectionReason::override_unavailable:
+            return "override_unavailable";
+        case RequestRejectionReason::preview_mismatch:
+            return "preview_mismatch";
+        case RequestRejectionReason::invalid_override:
+            return "invalid_override";
+        default:
+            return "unknown";
+    }
+}
+
+namespace {
+
+bool parseRequestAcknowledgement(
     const char* frame,
     uint16_t length,
-    ScheduleRequestResult& result) {
+    const char* type,
+    ScheduleRequestResult& result,
+    RequestRejectionReason* reason) {
     if (frame == nullptr || length == 0) {
         return false;
     }
@@ -755,17 +784,57 @@ bool parseManualOverrideAckV2(
            (response.back() == '\n' || response.back() == '\r')) {
         response.pop_back();
     }
-    if (response == "{\"v\":2,\"type\":\"override_ack\","
-                    "\"result\":\"APPLIED\"}") {
+    const std::string prefix =
+        std::string("{\"v\":2,\"type\":\"") + type +
+        "\",\"result\":\"";
+    if (response == prefix + "APPLIED\"}") {
         result = ScheduleRequestResult::applied;
+        if (reason != nullptr) {
+            *reason = RequestRejectionReason::none;
+        }
         return true;
     }
-    if (response == "{\"v\":2,\"type\":\"override_ack\","
-                    "\"result\":\"REJECTED\"}") {
+    if (response == prefix + "REJECTED\"}") {
         result = ScheduleRequestResult::rejected;
+        if (reason != nullptr) {
+            *reason = RequestRejectionReason::unknown;
+        }
         return true;
+    }
+    const RequestRejectionReason reasons[] = {
+        RequestRejectionReason::invalid_request,
+        RequestRejectionReason::invalid_schedule,
+        RequestRejectionReason::too_many_periods,
+        RequestRejectionReason::invalid_targets,
+        RequestRejectionReason::storage_unavailable,
+        RequestRejectionReason::clock_changed,
+        RequestRejectionReason::override_unavailable,
+        RequestRejectionReason::preview_mismatch,
+        RequestRejectionReason::invalid_override
+    };
+    for (size_t index = 0; index < sizeof(reasons) / sizeof(reasons[0]); ++index) {
+        const RequestRejectionReason candidate = reasons[index];
+        if (response == prefix + "REJECTED\",\"reason\":\"" +
+                            requestRejectionReasonToken(candidate) + "\"}") {
+            result = ScheduleRequestResult::rejected;
+            if (reason != nullptr) {
+                *reason = candidate;
+            }
+            return true;
+        }
     }
     return false;
+}
+
+}
+
+bool parseManualOverrideAckV2(
+    const char* frame,
+    uint16_t length,
+    ScheduleRequestResult& result,
+    RequestRejectionReason* reason) {
+    return parseRequestAcknowledgement(
+        frame, length, "override_ack", result, reason);
 }
 
 bool parseManualOverridePreviewV2(
@@ -1096,28 +1165,10 @@ bool parseClockCorrectionResponseV2(
 bool parseScheduleRequestAckV2(
     const char* frame,
     uint16_t length,
-    ScheduleRequestResult& result) {
-    if (frame == nullptr || length == 0) {
-        return false;
-    }
-
-    std::string response(frame, length);
-    while (!response.empty() &&
-           (response[response.size() - 1] == '\n' ||
-            response[response.size() - 1] == '\r')) {
-        response.erase(response.size() - 1);
-    }
-    if (response ==
-        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"APPLIED\"}") {
-        result = ScheduleRequestResult::applied;
-        return true;
-    }
-    if (response ==
-        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"REJECTED\"}") {
-        result = ScheduleRequestResult::rejected;
-        return true;
-    }
-    return false;
+    ScheduleRequestResult& result,
+    RequestRejectionReason* reason) {
+    return parseRequestAcknowledgement(
+        frame, length, "schedule_ack", result, reason);
 }
 
 bool parseScheduleDayResponseV2(

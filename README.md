@@ -27,20 +27,23 @@ before further editing.
 
 Choose **Set clock** to enter local date and time, then review and confirm the
 value. The displayed entry is not automatically synchronized. Schedule and
-clock changes are reported as applied only after the Opta acknowledges them.
-If a result is unconfirmed, check the accepted state before retrying; writes
-are not automatically retried.
+clock changes are shown as Applying until the Opta acknowledges them. An
+accepted schedule change cancels an active override; saving the already
+accepted schedule leaves that override active. Rejections show a concise
+reason. If a result is unconfirmed, check the accepted state before retrying;
+writes are not automatically retried.
 
 Choose **Override** to request a temporary ON or OFF state. Duration can be
 selected from 5 minutes through 24 hours in 5-minute increments, with common
 shortcuts and a one-hour default. Alternatively, choose a local end time; the
 display resolves it to the next occurrence and shows the date and time before
 confirmation. Replacing an active override requires confirmation; **Cancel
-active** returns control to the weekly schedule. Duration expires by elapsed
-time, while an end-time override expires when the local clock reaches or
-passes its resolved end. Overrides are volatile and are discarded on Opta
-restart. The touchscreen and status output do not provide a maintenance
-bypass command.
+active** returns control to the weekly schedule. Override actions remain
+Applying until the Opta acknowledges them and show a concise rejection reason
+when rejected. Duration expires by elapsed time, while an end-time override
+expires when the local clock reaches or passes its resolved end. Overrides
+are volatile and are discarded on Opta restart. The touchscreen and status
+output do not provide a maintenance bypass command.
 
 ## Serial console
 
@@ -65,10 +68,14 @@ Copy Monday's complete set to Tuesday and Wednesday explicitly:
 {"v":2,"type":"schedule_copy","source_weekday":1,"target_weekdays":[2,3]}
 ```
 
-The GIGA forwards requests to the Opta and reports `Applied` or `Rejected`
-only after a `schedule_ack` response. The Opta validates the complete edit,
-retains it, applies it, and reevaluates the current relay command before
-acknowledging.
+The GIGA shows `Applying` until the Opta responds. The Opta validates the
+complete edit and reports `Applied` only after accepting it. An actual
+accepted schedule change cancels an active manual override, while a no-op
+save preserves it. A rejection includes a concise reason; rejected or
+incomplete requests do not partially change accepted state. If an
+acknowledgement is lost after a request is processed, its result is
+unconfirmed; read accepted state before retrying. The Opta retains changed
+schedule data and reevaluates the current relay command before acknowledging.
 
 The Opta also accepts a read-only request for a weekday:
 

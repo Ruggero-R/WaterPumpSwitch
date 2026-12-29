@@ -161,12 +161,18 @@ void testEditRequiresReadAndMatchingAcknowledgement() {
     TEST_ASSERT_EQUAL_STRING(
         "{\"v\":2,\"type\":\"schedule_edit\",\"weekday\":1,"
         "\"periods\":[[\"08:01\",\"09:00\"]]}", sent_frame.c_str());
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos, fake_display_text.find("Applying..."));
     const uint32_t save_id = sent_id;
-    const char* applied =
-        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"APPLIED\"}";
-    reply(ui, save_id + 1, applied);
+    const char* rejected =
+        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"REJECTED\","
+        "\"reason\":\"invalid_schedule\"}";
+    reply(ui, save_id + 1, rejected);
     TEST_ASSERT_EQUAL_UINT32(save_id, sent_id);
-    reply(ui, save_id, applied);
+    reply(ui, save_id, rejected);
+    ui.tick(++test_now);
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos, fake_display_text.find("Rejected: invalid schedule."));
     TEST_ASSERT_EQUAL_STRING(
         "{\"v\":2,\"type\":\"get_schedule\",\"weekday\":1}", sent_frame.c_str());
 }
@@ -306,8 +312,32 @@ void testDurationOverrideShowsPreviewAndRequiresConfirmation() {
         "\"expected_end_year\":2026,\"expected_end_month\":12,"
         "\"expected_end_day\":28,\"expected_end_minute\":615}",
         sent_frame.c_str());
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos, fake_display_text.find("Applying..."));
     reply(ui, sent_id,
         "{\"v\":2,\"type\":\"override_ack\",\"result\":\"APPLIED\"}");
+    ui.tick(++test_now);
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos, fake_display_text.find("Manual override applied."));
+
+    live(ui, true);
+    tap(ui, 650, 410);
+    tap(ui, 650, 420);
+    const uint32_t replacement_preview_id = sent_id;
+    reply(ui, replacement_preview_id,
+        "{\"v\":2,\"type\":\"override_preview\",\"result\":\"READY\","
+        "\"end_year\":2026,\"end_month\":12,\"end_day\":28,"
+        "\"end_weekday\":1,\"end_minute\":660}");
+    tap(ui, 650, 420);
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos, fake_display_text.find("Applying..."));
+    reply(ui, sent_id,
+        "{\"v\":2,\"type\":\"override_ack\",\"result\":\"REJECTED\","
+        "\"reason\":\"preview_mismatch\"}");
+    ui.tick(++test_now);
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fake_display_text.find("Rejected: preview no longer matches."));
 }
 
 void testEndTimeOverridePreviewsNextOccurrenceAndCanBeCancelled() {
