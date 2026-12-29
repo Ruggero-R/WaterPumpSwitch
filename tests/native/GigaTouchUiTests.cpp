@@ -9,6 +9,7 @@ FakeSerial Serial;
 FakeWiFi WiFi;
 bool fake_touch_pressed = false;
 GDTpoint_t fake_touch_point = {};
+std::string fake_display_text;
 std::string sent_frame;
 uint32_t sent_id = 0;
 uint32_t test_now = 0;
@@ -33,15 +34,26 @@ void reply(TouchUi& ui, uint32_t id, const char* frame) {
     ui.response(id, frame, static_cast<uint16_t>(std::strlen(frame)));
 }
 
-void live(TouchUi& ui) {
+void live(
+    TouchUi& ui,
+    bool with_override = false,
+    water_pump::RecoveryFaultStatus fault =
+        water_pump::RecoveryFaultStatus::none) {
     water_pump::GigaStatusState state;
     water_pump::acknowledgeGigaStatus(state, water_pump::RelayCommand::off, 0);
     water_pump::StatusSnapshot snapshot = {
-        water_pump::RelayCommand::off, water_pump::RecoveryFaultStatus::none,
+        water_pump::RelayCommand::off, fault,
         water_pump::PumpOperationConfirmation::unconfirmed,
         water_pump::ClockDisplayStatus::trusted,
         {false, {0, 0, 0, 0, 0}, water_pump::RelayCommand::off}
     };
+    snapshot.has_current_clock = true;
+    snapshot.current_clock = {2026, 12, 28, 1, 600};
+    if (with_override) {
+        snapshot.override_type = water_pump::ManualOverrideType::duration;
+        snapshot.override_mode = water_pump::OverrideMode::force_on;
+        snapshot.override_end = {2026, 12, 28, 1, 660};
+    }
     ui.setStatus(state, snapshot);
 }
 
@@ -50,6 +62,7 @@ extern "C" void setUp(void) {
     sent_id = 0;
     test_now = 0;
     fake_touch_pressed = false;
+    fake_display_text.clear();
     send_result = TouchUi::SendResult::sent;
 }
 extern "C" void tearDown(void) {}
@@ -82,6 +95,20 @@ void testOutOfRangeTouchIsIgnored() {
     fake_touch_pressed = true;
     ui.tick(test_now += 10);
     TEST_ASSERT_EQUAL_UINT32(0, sent_id);
+}
+
+void testOverrideRequiresAvailableSchedule() {
+    TouchUi ui(sendRequest);
+    ui.begin();
+    live(ui, false,
+        water_pump::RecoveryFaultStatus::persisted_state_unavailable);
+
+    tap(ui, 600, 410);
+
+    TEST_ASSERT_EQUAL_UINT32(0, sent_id);
+    TEST_ASSERT_NOT_NULL(std::strstr(
+        fake_display_text.c_str(),
+        "Live Opta time and schedule control are required."));
 }
 
 void testHeldTouchDoesNotConfirmClock() {
@@ -239,12 +266,121 @@ void testPartialSendRemainsUnconfirmedAndBlocksAnotherRequest() {
     TEST_ASSERT_EQUAL_UINT32(first_id + 1, sent_id);
 }
 
+void testDurationOverrideShowsPreviewAndRequiresConfirmation() {
+    TouchUi ui(sendRequest);
+    ui.begin();
+    live(ui);
+    tap(ui, 650, 410);
+    tap(ui, 500, 140);
+    tap(ui, 80, 345);
+    tap(ui, 650, 420);
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"preview_override\",\"mode\":\"OFF\","
+        "\"kind\":\"DURATION\",\"minutes\":15,"
+        "\"expected_year\":2026,\"expected_month\":12,"
+        "\"expected_day\":28,\"expected_minute\":600}",
+        sent_frame.c_str());
+    const uint32_t first_preview_id = sent_id;
+    reply(ui, first_preview_id,
+        "{\"v\":2,\"type\":\"override_preview\",\"result\":\"READY\","
+        "\"end_year\":2026,\"end_month\":12,\"end_day\":28,"
+        "\"end_weekday\":1,\"end_minute\":615}");
+    ui.tick(++test_now);
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos, fake_display_text.find("2026-12-28 10:15"));
+
+    tap(ui, 100, 420);
+    TEST_ASSERT_EQUAL_UINT32(first_preview_id, sent_id);
+    tap(ui, 650, 420);
+    const uint32_t second_preview_id = sent_id;
+    reply(ui, second_preview_id,
+        "{\"v\":2,\"type\":\"override_preview\",\"result\":\"READY\","
+        "\"end_year\":2026,\"end_month\":12,\"end_day\":28,"
+        "\"end_weekday\":1,\"end_minute\":615}");
+    tap(ui, 650, 420);
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"manual_override\",\"mode\":\"OFF\","
+        "\"kind\":\"DURATION\",\"minutes\":15,"
+        "\"expected_year\":2026,\"expected_month\":12,"
+        "\"expected_day\":28,\"expected_minute\":600,"
+        "\"expected_end_year\":2026,\"expected_end_month\":12,"
+        "\"expected_end_day\":28,\"expected_end_minute\":615}",
+        sent_frame.c_str());
+    reply(ui, sent_id,
+        "{\"v\":2,\"type\":\"override_ack\",\"result\":\"APPLIED\"}");
+}
+
+void testEndTimeOverridePreviewsNextOccurrenceAndCanBeCancelled() {
+    TouchUi ui(sendRequest);
+    ui.begin();
+    live(ui);
+    tap(ui, 650, 410);
+    tap(ui, 500, 210);
+    tap(ui, 100, 270);
+    tap(ui, 100, 270);
+    tap(ui, 650, 420);
+    const uint32_t preview_id = sent_id;
+    reply(ui, preview_id,
+        "{\"v\":2,\"type\":\"override_preview\",\"result\":\"READY\","
+        "\"end_year\":2026,\"end_month\":12,\"end_day\":29,"
+        "\"end_weekday\":2,\"end_minute\":540}");
+    ui.tick(++test_now);
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos, fake_display_text.find("2026-12-29 09:00"));
+    tap(ui, 650, 420);
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"manual_override\",\"mode\":\"ON\","
+        "\"kind\":\"END_TIME\",\"end_minute\":540,"
+        "\"expected_year\":2026,\"expected_month\":12,"
+        "\"expected_day\":28,\"expected_minute\":600,"
+        "\"expected_end_year\":2026,\"expected_end_month\":12,"
+        "\"expected_end_day\":29,\"expected_end_minute\":540}",
+        sent_frame.c_str());
+    reply(ui, sent_id,
+        "{\"v\":2,\"type\":\"override_ack\",\"result\":\"APPLIED\"}");
+
+    water_pump::GigaStatusState active_status;
+    water_pump::acknowledgeGigaStatus(
+        active_status, water_pump::RelayCommand::on, test_now);
+    ui.setStatus(
+        active_status,
+        {water_pump::RelayCommand::on, water_pump::RecoveryFaultStatus::none,
+         water_pump::PumpOperationConfirmation::unconfirmed,
+         water_pump::ClockDisplayStatus::trusted,
+         {false, {0, 0, 0, 0, 0}, water_pump::RelayCommand::off},
+         true, {2026, 12, 28, 1, 600},
+         water_pump::ManualOverrideType::end_time,
+         water_pump::OverrideMode::force_on,
+         {2026, 12, 29, 2, 540}});
+    tap(ui, 650, 410);
+    tap(ui, 350, 420);
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"cancel_override\"}", sent_frame.c_str());
+    reply(ui, sent_id,
+        "{\"v\":2,\"type\":\"override_ack\",\"result\":\"APPLIED\"}");
+}
+
+void testDismissedReplacementDoesNotSendOrChangeOverride() {
+    TouchUi ui(sendRequest);
+    ui.begin();
+    live(ui, true);
+    tap(ui, 650, 410);
+    tap(ui, 650, 420);
+    reply(ui, sent_id,
+        "{\"v\":2,\"type\":\"override_preview\",\"result\":\"READY\","
+        "\"end_year\":2026,\"end_month\":12,\"end_day\":28,"
+        "\"end_weekday\":1,\"end_minute\":660}");
+    tap(ui, 100, 420);
+    TEST_ASSERT_EQUAL_UINT32(1, sent_id);
+}
+
 }
 
 int main() {
     UNITY_BEGIN();
     RUN_TEST(testLandscapeRawTouchOpensSchedule);
     RUN_TEST(testOutOfRangeTouchIsIgnored);
+    RUN_TEST(testOverrideRequiresAvailableSchedule);
     RUN_TEST(testHeldTouchDoesNotConfirmClock);
     RUN_TEST(testEditRequiresReadAndMatchingAcknowledgement);
     RUN_TEST(testUnconfiguredScheduleNeedsExplicitInitialization);
@@ -252,5 +388,8 @@ int main() {
     RUN_TEST(testCopyReplacesOnlySelectedDestinationsAfterConfirmation);
     RUN_TEST(testTimeoutAndLateAcknowledgementInvalidateSchedule);
     RUN_TEST(testPartialSendRemainsUnconfirmedAndBlocksAnotherRequest);
+    RUN_TEST(testDurationOverrideShowsPreviewAndRequiresConfirmation);
+    RUN_TEST(testEndTimeOverridePreviewsNextOccurrenceAndCanBeCancelled);
+    RUN_TEST(testDismissedReplacementDoesNotSendOrChangeOverride);
     return UNITY_END();
 }

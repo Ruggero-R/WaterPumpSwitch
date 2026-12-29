@@ -33,11 +33,12 @@ CalendarClock confirmed_clock = {0, 0, 0, 0, 0};
 TrustedClockState trusted_clock = {false, 0, 0, 0, 0, 0};
 bool clock_confirmed = false;
 bool retained_clock_storage_ready = true;
+ManualOverrideState manual_override = {};
 bool schedule_migrated_from_legacy = false;
 ScheduleState migrated_legacy_schedule;
 uint32_t migrated_legacy_sequence = 0;
 uint32_t last_client_activity_ms = 0;
-char request_frame[256];
+char request_frame[384];
 size_t request_length = 0;
 bool request_overflow = false;
 bool ui_request = false;
@@ -308,6 +309,126 @@ bool parseScheduleCopy(
         } while (true);
     }
     return json.take('}') && json.finished();
+}
+
+struct ManualOverrideRequest {
+    OverrideMode mode;
+    ManualOverrideType type;
+    uint16_t minutes;
+    uint16_t end_minute;
+    CalendarClock expected_clock;
+    bool has_expected_end;
+    CalendarClock expected_end;
+};
+
+bool parseManualOverrideRequest(
+    const char* frame,
+    size_t length,
+    const char* request_type,
+    ManualOverrideRequest& request) {
+    JsonCursor json(frame, length);
+    uint32_t value = 0;
+    if (!beginScheduleRequest(json, request_type) ||
+        !json.take(',') || !json.stringEquals("mode") ||
+        !json.take(':')) {
+        return false;
+    }
+
+    JsonCursor mode_json = json;
+    if (mode_json.stringEquals("ON")) {
+        request.mode = OverrideMode::force_on;
+        json = mode_json;
+    } else {
+        mode_json = json;
+        if (!mode_json.stringEquals("OFF")) {
+            return false;
+        }
+        request.mode = OverrideMode::force_off;
+        json = mode_json;
+    }
+    if (!json.take(',') || !json.stringEquals("kind") ||
+        !json.take(':')) {
+        return false;
+    }
+
+    JsonCursor type_json = json;
+    if (type_json.stringEquals("DURATION")) {
+        request.type = ManualOverrideType::duration;
+        json = type_json;
+        if (!json.take(',') || !json.stringEquals("minutes") ||
+            !json.take(':') || !json.number(value) ||
+            value < 5 || value > 1440 || value % 5 != 0) {
+            return false;
+        }
+        request.minutes = static_cast<uint16_t>(value);
+    } else {
+        type_json = json;
+        if (!type_json.stringEquals("END_TIME")) {
+            return false;
+        }
+        request.type = ManualOverrideType::end_time;
+        json = type_json;
+        if (!json.take(',') || !json.stringEquals("end_minute") ||
+            !json.take(':') || !json.number(value) || value >= 1440) {
+            return false;
+        }
+        request.end_minute = static_cast<uint16_t>(value);
+    }
+
+    if (!json.take(',') || !json.stringEquals("expected_year") ||
+        !json.take(':') || !json.number(value) || value > UINT16_MAX) {
+        return false;
+    }
+    request.expected_clock.year = static_cast<uint16_t>(value);
+    if (!json.take(',') || !json.stringEquals("expected_month") ||
+        !json.take(':') || !json.number(value) || value > UINT8_MAX) {
+        return false;
+    }
+    request.expected_clock.month = static_cast<uint8_t>(value);
+    if (!json.take(',') || !json.stringEquals("expected_day") ||
+        !json.take(':') || !json.number(value) || value > UINT8_MAX) {
+        return false;
+    }
+    request.expected_clock.day = static_cast<uint8_t>(value);
+    if (!json.take(',') || !json.stringEquals("expected_minute") ||
+        !json.take(':') || !json.number(value) || value >= 1440) {
+        return false;
+    }
+    request.expected_clock.minute_of_day = static_cast<uint16_t>(value);
+    request.has_expected_end = false;
+    if (json.take('}')) {
+        return json.finished();
+    }
+
+    if (!json.take(',') || !json.stringEquals("expected_end_year") ||
+        !json.take(':') || !json.number(value) || value > UINT16_MAX) {
+        return false;
+    }
+    request.expected_end.year = static_cast<uint16_t>(value);
+    if (!json.take(',') || !json.stringEquals("expected_end_month") ||
+        !json.take(':') || !json.number(value) || value > UINT8_MAX) {
+        return false;
+    }
+    request.expected_end.month = static_cast<uint8_t>(value);
+    if (!json.take(',') || !json.stringEquals("expected_end_day") ||
+        !json.take(':') || !json.number(value) || value > UINT8_MAX) {
+        return false;
+    }
+    request.expected_end.day = static_cast<uint8_t>(value);
+    if (!json.take(',') || !json.stringEquals("expected_end_minute") ||
+        !json.take(':') || !json.number(value) || value >= 1440 ||
+        !json.take('}') || !json.finished()) {
+        return false;
+    }
+    request.expected_end.minute_of_day = static_cast<uint16_t>(value);
+    request.has_expected_end = true;
+    return true;
+}
+
+bool parseCancelOverrideRequest(const char* frame, size_t length) {
+    JsonCursor json(frame, length);
+    return beginScheduleRequest(json, "cancel_override") &&
+        json.take('}') && json.finished();
 }
 
 bool newestRetainedScheduleSlot(
@@ -717,13 +838,14 @@ void reevaluateConfirmedClock() {
         opta_recovery_fault = RecoveryFaultStatus::invalid_clock;
         return;
     }
+    refreshManualOverride(manual_override, millis(), confirmed_clock);
     const Decision decision = evaluate({
         retained_schedule.configured == 1,
         retained_schedule,
         {ClockStatus::valid,
          confirmed_clock.weekday,
          confirmed_clock.minute_of_day},
-        OverrideMode::none
+        manual_override.active ? manual_override.mode : OverrideMode::none
     });
     opta_relay_command = decision.command;
     if (decision.status == DecisionStatus::ready) {
@@ -738,6 +860,90 @@ void reevaluateConfirmedClock() {
         opta_recovery_fault =
             RecoveryFaultStatus::persisted_state_unavailable;
     }
+}
+
+bool sameLocalMinute(
+    const CalendarClock& left,
+    const CalendarClock& right) {
+    return left.year == right.year &&
+        left.month == right.month &&
+        left.day == right.day &&
+        left.minute_of_day == right.minute_of_day;
+}
+
+bool manualOverrideAvailable() {
+    return evaluate({
+        retained_schedule.configured == 1,
+        retained_schedule,
+        {ClockStatus::valid, confirmed_clock.weekday,
+         confirmed_clock.minute_of_day},
+        OverrideMode::none
+    }).status == DecisionStatus::ready;
+}
+
+bool resolveManualOverrideEnd(
+    const ManualOverrideRequest& request,
+    CalendarClock& end) {
+    if (request.type == ManualOverrideType::end_time) {
+        return resolveNextLocalOccurrence(
+            confirmed_clock, request.end_minute, end);
+    }
+    if (request.type != ManualOverrideType::duration) {
+        return false;
+    }
+    const time_t end_epoch =
+        time(NULL) + static_cast<time_t>(request.minutes) * 60;
+    const tm* calendar = localtime(&end_epoch);
+    if (calendar == NULL) {
+        return false;
+    }
+    end = {
+        static_cast<uint16_t>(calendar->tm_year + 1900),
+        static_cast<uint8_t>(calendar->tm_mon + 1),
+        static_cast<uint8_t>(calendar->tm_mday),
+        static_cast<uint8_t>(calendar->tm_wday),
+        static_cast<uint16_t>(calendar->tm_hour * 60 + calendar->tm_min)
+    };
+    const TrustedClockState no_baseline = {false, 0, 0, 0, 0, 0};
+    return validateClockTrust(end, no_baseline, true) ==
+        ClockTrustStatus::trusted;
+}
+
+bool applyManualOverride(const ManualOverrideRequest& request) {
+    if (!clock_confirmed ||
+        !sameLocalMinute(request.expected_clock, confirmed_clock) ||
+        !manualOverrideAvailable()) {
+        return false;
+    }
+
+    CalendarClock end = {};
+    if (!resolveManualOverrideEnd(request, end) ||
+        (request.has_expected_end &&
+         !sameLocalMinute(request.expected_end, end))) {
+        return false;
+    }
+    ManualOverrideState candidate = manual_override;
+    const bool accepted = request.type == ManualOverrideType::duration
+        ? setDurationOverride(
+              candidate, request.mode, request.minutes,
+              millis(), confirmed_clock)
+        : request.type == ManualOverrideType::end_time
+              ? setEndTimeOverride(
+                    candidate, request.mode, request.end_minute,
+                    confirmed_clock)
+              : false;
+    if (!accepted) {
+        return false;
+    }
+    candidate.end = end;
+    manual_override = candidate;
+    reevaluateConfirmedClock();
+    return opta_recovery_fault == RecoveryFaultStatus::none;
+}
+
+void cancelManualOverride() {
+    manual_override = {};
+    reevaluateConfirmedClock();
 }
 
 void refreshClockFromRtc() {
@@ -819,6 +1025,7 @@ bool persistAndApplySchedule(const ScheduleState& candidate) {
 
 void setup() {
     Serial.begin(115200);
+    manual_override = {};
 #ifdef ARDUINO
     loadRetainedClock();
     loadRetainedScheduleSlots();
@@ -911,17 +1118,55 @@ void loop() {
                             retained_schedule,
                             confirmed_clock);
                     }
-                    char response[256];
+                    char response[512];
                     snprintf(
                         response,
                         sizeof(response),
                         "{\"v\":2,\"relay_command\":\"%s\",\"fault\":\"%s\","
                         "\"pump_operation\":\"UNCONFIRMED\","
-                        "\"clock_status\":\"%s\",\"next_present\":%s",
+                        "\"clock_status\":\"%s\",\"next_present\":%s,"
+                        "\"current_present\":%s,\"override_type\":\"%s\","
+                        "\"override_mode\":\"%s\"",
                         relay,
                         fault,
                         clock_confirmed ? "TRUSTED" : "UNTRUSTED",
-                        next.has_transition ? "true" : "false");
+                        next.has_transition ? "true" : "false",
+                        clock_confirmed ? "true" : "false",
+                        manual_override.type == ManualOverrideType::duration
+                            ? "DURATION"
+                            : manual_override.type == ManualOverrideType::end_time
+                                  ? "END_TIME"
+                                  : "NONE",
+                        manual_override.mode == OverrideMode::force_on
+                            ? "ON"
+                            : manual_override.mode == OverrideMode::force_off
+                                  ? "OFF"
+                                  : "NONE");
+                    if (clock_confirmed) {
+                        char current_fields[112];
+                        snprintf(
+                            current_fields, sizeof(current_fields),
+                            ",\"current_year\":%u,\"current_month\":%u,"
+                            "\"current_day\":%u,\"current_weekday\":%u,"
+                            "\"current_minute\":%u",
+                            confirmed_clock.year, confirmed_clock.month,
+                            confirmed_clock.day, confirmed_clock.weekday,
+                            confirmed_clock.minute_of_day);
+                        strncat(response, current_fields,
+                                sizeof(response) - strlen(response) - 1);
+                    }
+                    if (manual_override.active) {
+                        char override_fields[112];
+                        snprintf(
+                            override_fields, sizeof(override_fields),
+                            ",\"override_year\":%u,\"override_month\":%u,"
+                            "\"override_day\":%u,\"override_minute\":%u",
+                            manual_override.end.year, manual_override.end.month,
+                            manual_override.end.day,
+                            manual_override.end.minute_of_day);
+                        strncat(response, override_fields,
+                                sizeof(response) - strlen(response) - 1);
+                    }
                     if (next.has_transition) {
                         char next_fields[160];
                         snprintf(
@@ -997,6 +1242,55 @@ void loop() {
                         applied
                             ? "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"APPLIED\"}"
                             : "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"REJECTED\"}");
+                } else if (strstr(request.c_str(), "\"manual_override\"") != nullptr) {
+                    ManualOverrideRequest override_request = {};
+                    const bool applied =
+                        parseManualOverrideRequest(
+                            request.c_str(), request.length(),
+                            "manual_override", override_request) &&
+                        applyManualOverride(override_request);
+                    sendResponse(
+                        applied
+                            ? "{\"v\":2,\"type\":\"override_ack\",\"result\":\"APPLIED\"}"
+                            : "{\"v\":2,\"type\":\"override_ack\",\"result\":\"REJECTED\"}");
+                } else if (strstr(request.c_str(), "\"preview_override\"") != nullptr) {
+                    ManualOverrideRequest override_request = {};
+                    CalendarClock end = {};
+                    const bool ready =
+                        parseManualOverrideRequest(
+                            request.c_str(), request.length(),
+                            "preview_override", override_request) &&
+                        clock_confirmed &&
+                        sameLocalMinute(
+                            override_request.expected_clock, confirmed_clock) &&
+                        manualOverrideAvailable() &&
+                        resolveManualOverrideEnd(override_request, end);
+                    if (ready) {
+                        char preview[160];
+                        snprintf(
+                            preview, sizeof(preview),
+                            "{\"v\":2,\"type\":\"override_preview\","
+                            "\"result\":\"READY\",\"end_year\":%u,"
+                            "\"end_month\":%u,\"end_day\":%u,"
+                            "\"end_weekday\":%u,\"end_minute\":%u}",
+                            end.year, end.month, end.day,
+                            end.weekday, end.minute_of_day);
+                        sendResponse(preview);
+                    } else {
+                        sendResponse(
+                            "{\"v\":2,\"type\":\"override_preview\","
+                            "\"result\":\"REJECTED\"}");
+                    }
+                } else if (strstr(request.c_str(), "\"cancel_override\"") != nullptr) {
+                    const bool parsed = parseCancelOverrideRequest(
+                        request.c_str(), request.length());
+                    if (parsed) {
+                        cancelManualOverride();
+                    }
+                    sendResponse(
+                        parsed
+                            ? "{\"v\":2,\"type\":\"override_ack\",\"result\":\"APPLIED\"}"
+                            : "{\"v\":2,\"type\":\"override_ack\",\"result\":\"REJECTED\"}");
                 } else {
                     unsigned int year = 0;
                     unsigned int month = 0;

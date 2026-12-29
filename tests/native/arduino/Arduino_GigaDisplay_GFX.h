@@ -1,6 +1,10 @@
 #pragma once
 
+#include <string>
+
 #include "WiFi.h"
+
+extern std::string fake_display_text;
 
 class GigaDisplay_GFX {
 public:
@@ -15,5 +19,5 @@ public:
     void setTextColor(uint16_t) {}
     void setTextSize(int) {}
     void setCursor(int, int) {}
-    void print(const char*) {}
+    void print(const char* value) { fake_display_text += value; }
 };

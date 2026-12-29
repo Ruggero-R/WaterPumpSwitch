@@ -13,3 +13,10 @@ follows local wall-clock membership: skipped times do not cause catch-up, and
 repeated times are evaluated as local times rather than extended by elapsed
 duration. This decision does not determine which device owns the schedule or
 how missing/invalid time and other failures are handled.
+
+Manual end-time overrides use the same local wall-clock interpretation. The
+selected minute remains the target even if a clock correction skips over it;
+the override expires at the first observed local time at or beyond that
+target. During a repeated hour, the first occurrence of the selected minute
+expires the override. The controller does not use time-zone rules to
+normalize the preview or distinguish repeated occurrences.

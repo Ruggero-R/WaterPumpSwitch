@@ -324,6 +324,25 @@ recovery, every touchscreen edge case, physical relay or pump operation, or
 electrical safety. Keep the pump disconnected until the separate commissioning
 requirements are met.
 
+### Issue 17 manual overrides
+
+The GIGA touchscreen submits a temporary ON or OFF override only after the
+owner reviews the resolved local end and confirms. Replacing an active
+override requires confirmation; cancellation clears it and reevaluates the
+weekly schedule. Duration overrides expire from the Opta's monotonic elapsed
+clock. End-time previews retain the selected local wall-clock minute, even if
+a clock correction later skips over it. The override expires at the first
+observed local time at or beyond that target. During a repeated hour, the
+first occurrence expires the override. The Opta does not use time-zone rules
+to normalize previews or distinguish repeated occurrences. Overrides are
+volatile and are never included in retained schedule or clock records.
+
+Native tests cover duration limits and elapsed-time rollover, local end-time
+resolution and expiry, stale or invalid request rejection, active replacement
+and cancellation, status reporting, and override loss on restart. The native
+tests do not establish RTC/DST behavior on the Opta, physical relay or pump
+operation, or electrical safety.
+
 ### Installed-system commissioning
 
 Before energizing or accepting the installed system, all relevant safety
@@ -356,7 +375,7 @@ commissioning; they do not add a permanent pump-operation or flow sensor.
 | GIGA loss | Opta scheduling continues locally; GIGA shows Unknown before its first valid reply and marks retained status Stale after five seconds without a valid reply. | Link loss disables local scheduling or stale/Unknown status is shown as Live. |
 | Switching fault | Last relay command remains unchanged and a fault is reported. | State is silently changed or watchdog/TCP activity is treated as pump proof. |
 | Invalid edit | Rejected edit leaves the accepted schedule and active override unchanged. | Rejected edit partially applies or is reported as applied. |
-| Manual override | Replacement, expiry and cancellation follow ADR semantics. | Override survives power loss or actual schedule edit changes it incorrectly. |
+| Manual override | Confirmed replacement, elapsed-duration expiry, local end-time expiry and cancellation restore schedule control; power loss discards the override. | A dismissed replacement changes the active override, an expired override remains active, or power loss restores one. |
 | Maintenance bypass | Bypass disables schedule and override relay commands and requires acknowledgement after removal. | Relay commands bypass bypass protection or removal clears it silently. |
 | Commissioning | Pump and relay observations, isolation and professional discussion are recorded and no safety risk is open. | Required safety check is failed or undocumented. |
 

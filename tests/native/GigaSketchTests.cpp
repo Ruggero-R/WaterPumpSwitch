@@ -256,6 +256,32 @@ void testScheduleReadbackIsPrintedWithSerialLineEndings() {
             "\"configured\":true,\"periods\":[[\"08:00\",\"09:00\"]]}"));
 }
 
+void testExtendedStatusWithOverrideFitsReceiveFrame() {
+    fakeNetwork = FakeNetwork();
+    setup();
+    fakeNetwork.now_ms = 1000;
+    loop();
+    fakeNetwork.response =
+        "{\"v\":2,\"relay_command\":\"ON\",\"fault\":\"NONE\","
+        "\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"TRUSTED\","
+        "\"next_present\":true,\"next_year\":2026,\"next_month\":12,"
+        "\"next_day\":28,\"next_weekday\":1,\"next_minute\":660,"
+        "\"next_relay\":\"OFF\",\"current_present\":true,"
+        "\"current_year\":2026,\"current_month\":12,\"current_day\":28,"
+        "\"current_weekday\":1,\"current_minute\":600,"
+        "\"override_type\":\"DURATION\",\"override_mode\":\"ON\","
+        "\"override_year\":2026,\"override_month\":12,"
+        "\"override_day\":28,\"override_minute\":660}\n";
+    loop();
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fakeNetwork.serial_output.find(
+            "Manual override: ON until 2026-12-28 11:00"));
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fakeNetwork.serial_output.find("Communication: Live"));
+}
+
 void testUiEnvelopeRequiresValidRequestIdentity() {
     char frame[] =
         "{\"v\":2,\"type\":\"ui_ack\",\"id\":42,\"payload\":"
@@ -282,6 +308,7 @@ int main() {
     RUN_TEST(testOwnerCanSendConfirmedTimeThroughGiga);
     RUN_TEST(testOwnerCanEditScheduleAndSeeOptaAcknowledgement);
     RUN_TEST(testScheduleReadbackIsPrintedWithSerialLineEndings);
+    RUN_TEST(testExtendedStatusWithOverrideFitsReceiveFrame);
     RUN_TEST(testUiEnvelopeRequiresValidRequestIdentity);
     return UNITY_END();
 }

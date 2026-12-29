@@ -29,8 +29,18 @@ Choose **Set clock** to enter local date and time, then review and confirm the
 value. The displayed entry is not automatically synchronized. Schedule and
 clock changes are reported as applied only after the Opta acknowledges them.
 If a result is unconfirmed, check the accepted state before retrying; writes
-are not automatically retried. Manual override and maintenance bypass have no
-touchscreen commands.
+are not automatically retried.
+
+Choose **Override** to request a temporary ON or OFF state. Duration can be
+selected from 5 minutes through 24 hours in 5-minute increments, with common
+shortcuts and a one-hour default. Alternatively, choose a local end time; the
+display resolves it to the next occurrence and shows the date and time before
+confirmation. Replacing an active override requires confirmation; **Cancel
+active** returns control to the weekly schedule. Duration expires by elapsed
+time, while an end-time override expires when the local clock reaches or
+passes its resolved end. Overrides are volatile and are discarded on Opta
+restart. The touchscreen and status output do not provide a maintenance
+bypass command.
 
 ## Serial console
 
@@ -77,6 +87,31 @@ An owner-confirmed local wall-clock correction is sent as a version-2
 accept a late acknowledgement but never retries automatically. Status output
 also shows trusted/untrusted clock state and the next local ON/OFF transition
 or "No scheduled transition", without a countdown.
+
+The touchscreen first asks the Opta to resolve a preview against its current
+trusted local clock. For example:
+
+```json
+{"v":2,"type":"preview_override","mode":"ON","kind":"DURATION","minutes":60,"expected_year":2026,"expected_month":12,"expected_day":29,"expected_minute":540}
+```
+
+The Opta replies with `override_preview` and the resolved local end. Only after
+the owner confirms does the GIGA send `manual_override`, including both the
+previewed end and the clock minute used to calculate it. A changed clock or a
+different resolved end rejects the apply request, leaving any active override
+unchanged.
+
+`mode` is `ON` or `OFF`. `kind` is `DURATION` with `minutes` in 5-minute
+increments from 5 through 1440, or `END_TIME` with `end_minute` from 0 through
+1439. An end-time request resolves to the next occurrence strictly after the
+current local minute. Duration previews use the Opta's local clock plus the
+selected elapsed duration, and the override itself expires using elapsed
+time. `cancel_override` clears an active override. Apply and cancel operations
+receive an `override_ack`; a rejection leaves the active override unchanged.
+End-time expiry follows local wall-clock comparisons: a skipped end time
+expires on the first later local-time observation, and a repeated time
+expires at its first crossing. The owner remains responsible for daylight-
+saving clock corrections.
 
 The current Opta sketch is connected to the native control core and retained
 schedule data, but relay and pump hardware integration is not established.
