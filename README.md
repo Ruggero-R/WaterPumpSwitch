@@ -2,10 +2,37 @@
 
 The Opta is the designated local control authority and direct-Wi-Fi TCP server.
 The GIGA is the Wi-Fi station and TCP client that polls Opta status once per second.
-The GIGA reports the Opta's acknowledged relay command over serial; stale or
-unknown status is not pump-operation confirmation. The Opta access point uses
-the static address `192.168.4.1` and TCP port `8080`. After a wireless
+The GIGA shows the Opta's acknowledged relay command on the Display Shield and
+over serial; stale or unknown status is not pump-operation confirmation. The
+Opta access point uses the static address `192.168.4.1` and TCP port `8080`. After a wireless
 disconnect the GIGA retries the Wi-Fi and TCP connections with bounded backoff.
+
+## Touchscreen
+
+Use the GIGA Display Shield in landscape orientation with the USB connector on
+the right.
+
+The home screen shows communication freshness, the last acknowledged relay
+command, pump-operation confirmation, recovery fault, clock trust, and the next
+scheduled transition. Values marked stale are not current. A relay command
+does not establish that the pump is operating.
+
+Choose **Schedule** to read a weekday from the Opta. Tap a period to edit it,
+or use **Add** or **Remove**; **Save** replaces that day's complete set only
+after confirmation. **Copy** replaces selected weekdays' complete sets after
+confirmation. Reload discards unsaved changes. If no valid schedule can be
+read, the display warns before offering to initialize one; initialization can
+replace unavailable retained data. A lost connection requires a fresh read
+before further editing.
+
+Choose **Set clock** to enter local date and time, then review and confirm the
+value. The displayed entry is not automatically synchronized. Schedule and
+clock changes are reported as applied only after the Opta acknowledges them.
+If a result is unconfirmed, check the accepted state before retrying; writes
+are not automatically retried. Manual override and maintenance bypass have no
+touchscreen commands.
+
+## Serial console
 
 The GIGA serial console accepts newline-terminated version-2 schedule requests.
 For example, replace Monday's complete period set with two periods:
@@ -18,8 +45,9 @@ Weekdays use `0` for Sunday through `6` for Saturday. Each weekday supports up
 to four unique periods; identical entries are deduplicated. A period includes
 its start and excludes its end. An end earlier than the start means the
 following weekday, including Sunday-to-Monday; equal start and end times are
-rejected. `24:00` is allowed as an end time. Overlapping periods request one
-continuous union. An empty `periods` array clears that weekday.
+rejected. `24:00` is allowed as an end time, but `00:00` to `24:00` is not
+accepted as a single period. Overlapping periods request one continuous union.
+An empty `periods` array clears that weekday.
 
 Copy Monday's complete set to Tuesday and Wednesday explicitly:
 
@@ -30,8 +58,17 @@ Copy Monday's complete set to Tuesday and Wednesday explicitly:
 The GIGA forwards requests to the Opta and reports `Applied` or `Rejected`
 only after a `schedule_ack` response. The Opta validates the complete edit,
 retains it, applies it, and reevaluates the current relay command before
-acknowledging. This is a serial JSON workflow, not a Display Shield
-touchscreen editor.
+acknowledging.
+
+The Opta also accepts a read-only request for a weekday:
+
+```json
+{"v":2,"type":"get_schedule","weekday":1}
+```
+
+Its `schedule_day` response contains the weekday, a `configured` flag, and
+the accepted `periods`. An unconfigured schedule is not evidence that a
+previous schedule was empty. Invalid requests receive a rejected response.
 
 An owner-confirmed local wall-clock correction is sent as a version-2
 `confirm_time` frame. The GIGA reports `Applied` only after an Opta

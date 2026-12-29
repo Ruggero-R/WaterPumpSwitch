@@ -330,6 +330,97 @@ void testScheduleEditCopyAndRejectAreAcknowledgedEndToEnd() {
     TEST_ASSERT_EQUAL_UINT8(2, recovered.weekdays[3].period_count);
 }
 
+void testScheduleReadReportsAcceptedDataWithoutChangingIt() {
+    resetOptaState();
+    setup();
+    fakeNetwork.incoming_client = true;
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"get_schedule\",\"weekday\":1}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"schedule_day\",\"weekday\":1,"
+        "\"configured\":false,\"periods\":[]}",
+        fakeNetwork.request.c_str());
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"schedule_edit\",\"weekday\":1,"
+        "\"periods\":[[\"08:00\",\"09:00\"],[\"23:00\",\"24:00\"]]}\n";
+    loop();
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"get_schedule\",\"weekday\":1}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"schedule_day\",\"weekday\":1,"
+        "\"configured\":true,\"periods\":[[\"08:00\",\"09:00\"],"
+        "[\"23:00\",\"24:00\"]]}",
+        fakeNetwork.request.c_str());
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"schedule_edit\",\"weekday\":2,"
+        "\"periods\":[[\"01:00\",\"02:00\"],[\"03:00\",\"04:00\"],"
+        "[\"05:00\",\"06:00\"],[\"23:00\",\"24:00\"]]}\n";
+    loop();
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"get_schedule\",\"weekday\":2}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"schedule_day\",\"weekday\":2,"
+        "\"configured\":true,\"periods\":[[\"01:00\",\"02:00\"],"
+        "[\"03:00\",\"04:00\"],[\"05:00\",\"06:00\"],"
+        "[\"23:00\",\"24:00\"]]}",
+        fakeNetwork.request.c_str());
+
+    const uint32_t checksum = retained_slots[0].checksum;
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"get_schedule\",\"weekday\":7}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"schedule_day\",\"result\":\"REJECTED\"}",
+        fakeNetwork.request.c_str());
+    TEST_ASSERT_EQUAL_UINT32(checksum, retained_slots[0].checksum);
+}
+
+void testUiResponsesCarryRequestIdentityWithoutChangingSerialResponses() {
+    resetOptaState();
+    setup();
+    fakeNetwork.incoming_client = true;
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"ui\",\"id\":42,\"payload\":"
+        "{\"v\":2,\"type\":\"get_schedule\",\"weekday\":1}}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"ui_ack\",\"id\":42,\"payload\":"
+        "{\"v\":2,\"type\":\"schedule_day\",\"weekday\":1,"
+        "\"configured\":false,\"periods\":[]}}",
+        fakeNetwork.request.c_str());
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"ui\",\"id\":43,\"payload\":"
+        "{\"v\":2,\"type\":\"schedule_edit\",\"weekday\":1,"
+        "\"periods\":[[\"08:00\",\"09:00\"]]}}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"ui_ack\",\"id\":43,\"payload\":"
+        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"APPLIED\"}}",
+        fakeNetwork.request.c_str());
+    TEST_ASSERT_EQUAL_UINT8(1, retained_schedule.weekdays[1].period_count);
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"get_schedule\",\"weekday\":1}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"schedule_day\",\"weekday\":1,"
+        "\"configured\":true,\"periods\":[[\"08:00\",\"09:00\"]]}",
+        fakeNetwork.request.c_str());
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"ui\",\"id\":0,\"payload\":"
+        "{\"v\":2,\"type\":\"schedule_edit\",\"weekday\":1,\"periods\":[]}}\n";
+    loop();
+    TEST_ASSERT_FALSE(fakeNetwork.tcp_connected);
+    TEST_ASSERT_EQUAL_UINT8(1, retained_schedule.weekdays[1].period_count);
+}
+
 void testLegacyRetainedScheduleMigratesWithoutChangingItsMeaning() {
     LegacyRetainedScheduleSlot old_slots[2] = {
         legacySlot(4, 6, 1380, 1440),
@@ -392,6 +483,8 @@ int main() {
     RUN_TEST(testScheduleTracksRtcWithoutConnectedClient);
     RUN_TEST(testNextTransitionAtMidnightUsesNextDate);
     RUN_TEST(testScheduleEditCopyAndRejectAreAcknowledgedEndToEnd);
+    RUN_TEST(testScheduleReadReportsAcceptedDataWithoutChangingIt);
+    RUN_TEST(testUiResponsesCarryRequestIdentityWithoutChangingSerialResponses);
     RUN_TEST(testLegacyRetainedScheduleMigratesWithoutChangingItsMeaning);
     RUN_TEST(testScheduleReplacementPreparesInactiveSlotAndPreservesLegacyCopy);
     return UNITY_END();

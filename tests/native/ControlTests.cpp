@@ -346,6 +346,34 @@ void testScheduleAcknowledgementParsingIsExplicit() {
         malformed, sizeof(malformed) - 1, result));
 }
 
+void testScheduleReadParsingRequiresCompleteValidData() {
+    ScheduleRequest request = {};
+    bool configured = false;
+    const char valid[] =
+        "{\"v\":2,\"type\":\"schedule_day\",\"weekday\":1,"
+        "\"configured\":true,\"periods\":[[\"23:00\",\"24:00\"],"
+        "[\"08:00\",\"09:00\"]]}";
+    TEST_ASSERT_TRUE(parseScheduleDayResponseV2(
+        valid, sizeof(valid) - 1, request, configured));
+    TEST_ASSERT_TRUE(configured);
+    TEST_ASSERT_EQUAL_UINT8(1, request.weekday);
+    TEST_ASSERT_EQUAL_UINT8(2, request.period_count);
+    TEST_ASSERT_EQUAL_UINT16(1440, request.periods[0].end_minute);
+    const char unavailable[] =
+        "{\"v\":2,\"type\":\"schedule_day\",\"weekday\":2,"
+        "\"configured\":false,\"periods\":[]}";
+    TEST_ASSERT_TRUE(parseScheduleDayResponseV2(
+        unavailable, sizeof(unavailable) - 1, request, configured));
+    TEST_ASSERT_FALSE(configured);
+    const char invalid[] =
+        "{\"v\":2,\"type\":\"schedule_day\",\"weekday\":2,"
+        "\"configured\":true,\"periods\":[[\"23:00\",\"24:01\"]]}";
+    TEST_ASSERT_FALSE(parseScheduleDayResponseV2(
+        invalid, sizeof(invalid) - 1, request, configured));
+    TEST_ASSERT_EQUAL_UINT8(2, request.weekday);
+    TEST_ASSERT_FALSE(configured);
+}
+
 void testStatusRejectsInvalidAndUnsupportedFrames() {
     RelayCommand command = RelayCommand::off;
     const char unsupported[] = "{\"v\":10,\"relay_command\":\"ON\"}\n";
@@ -573,6 +601,7 @@ int main() {
     RUN_TEST(testNextTransitionUsesLocalClockWithoutCatchUp);
     RUN_TEST(testClockCorrectionAcknowledgementAndTimeout);
     RUN_TEST(testScheduleAcknowledgementParsingIsExplicit);
+    RUN_TEST(testScheduleReadParsingRequiresCompleteValidData);
     RUN_TEST(testStatusRejectsInvalidAndUnsupportedFrames);
     RUN_TEST(testStatusBecomesStaleAndRecoversAfterValidResponse);
     RUN_TEST(testReconnectBackoffIsBoundedAtFiveSeconds);

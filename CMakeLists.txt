@@ -35,6 +35,15 @@ target_link_libraries(giga_sketch_tests PRIVATE water_pump_control unity)
 
 add_test(NAME giga_sketch_tests COMMAND giga_sketch_tests)
 
+add_executable(giga_touch_ui_tests
+    tests/native/GigaTouchUiTests.cpp
+    sketches/Giga/TouchUi.cpp
+)
+target_include_directories(giga_touch_ui_tests PRIVATE tests/native/arduino)
+target_link_libraries(giga_touch_ui_tests PRIVATE water_pump_control unity)
+
+add_test(NAME giga_touch_ui_tests COMMAND giga_touch_ui_tests)
+
 add_executable(opta_sketch_tests
     tests/native/OptaSketchTests.cpp
 )

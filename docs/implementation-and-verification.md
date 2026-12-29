@@ -302,6 +302,28 @@ interruption during an update, so this recovery behavior still needs pump-free
 board validation. Direct-Wi-Fi integration, physical relay operation, pump
 operation and electrical safety remain unverified.
 
+#### Touchscreen bench test, 2026-12-29
+
+The Opta and GIGA were uploaded on a bench with the pump and mains disconnected.
+The Opta upload initially failed through the serial-by-id path; retrying with
+the identified serial port succeeded. The owner calibrated the GIGA Display
+Shield touch coordinates and confirmed that Schedule/Home and Clock/Back
+navigation worked on the restored application firmware.
+
+The owner added a Tuesday period and copied it to Wednesday on the touchscreen;
+both requests displayed Applied. Serial readback verified both changes. The
+two affected days were restored, and all seven weekdays matched the recorded
+baseline. A touchscreen local-time correction displayed Applied. Following
+one Opta power cycle, the owner observed Stale and then Live, a trusted clock,
+no recovery fault, and the expected next transition; another complete readback
+matched the baseline schedule.
+
+The four native test suites and both board-profile builds passed. These checks
+did not establish response-time or soak targets, interrupted flash-write
+recovery, every touchscreen edge case, physical relay or pump operation, or
+electrical safety. Keep the pump disconnected until the separate commissioning
+requirements are met.
+
 ### Installed-system commissioning
 
 Before energizing or accepting the installed system, all relevant safety

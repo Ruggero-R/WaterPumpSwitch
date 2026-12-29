@@ -240,6 +240,40 @@ void testOwnerCanEditScheduleAndSeeOptaAcknowledgement() {
         fakeNetwork.serial_output.find("Weekly schedule: Rejected"));
 }
 
+void testScheduleReadbackIsPrintedWithSerialLineEndings() {
+    fakeNetwork = FakeNetwork();
+    setup();
+    fakeNetwork.now_ms = 1000;
+    fakeNetwork.wifi_status = WL_CONNECTED;
+    fakeNetwork.tcp_connected = true;
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"schedule_day\",\"weekday\":1,"
+        "\"configured\":true,\"periods\":[[\"08:00\",\"09:00\"]]}\r\n";
+    loop();
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fakeNetwork.serial_output.find(
+            "\"configured\":true,\"periods\":[[\"08:00\",\"09:00\"]]}"));
+}
+
+void testUiEnvelopeRequiresValidRequestIdentity() {
+    char frame[] =
+        "{\"v\":2,\"type\":\"ui_ack\",\"id\":42,\"payload\":"
+        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"APPLIED\"}}";
+    uint32_t id = 0;
+    const char* payload = nullptr;
+    uint16_t length = 0;
+    TEST_ASSERT_TRUE(parseUiEnvelope(frame, sizeof(frame) - 1, id, payload, length));
+    TEST_ASSERT_EQUAL_UINT32(42, id);
+    ScheduleRequestResult result = ScheduleRequestResult::unconfirmed;
+    TEST_ASSERT_TRUE(parseScheduleRequestAckV2(payload, length, result));
+    TEST_ASSERT_EQUAL_INT(ScheduleRequestResult::applied, result);
+    char malformed[] =
+        "{\"v\":2,\"type\":\"ui_ack\",\"id\":4294967296,\"payload\":{}}";
+    TEST_ASSERT_FALSE(parseUiEnvelope(
+        malformed, sizeof(malformed) - 1, id, payload, length));
+}
+
 }
 
 int main() {
@@ -247,5 +281,7 @@ int main() {
     RUN_TEST(testReconnectsWifiAndWaitsForAcknowledgedStatus);
     RUN_TEST(testOwnerCanSendConfirmedTimeThroughGiga);
     RUN_TEST(testOwnerCanEditScheduleAndSeeOptaAcknowledgement);
+    RUN_TEST(testScheduleReadbackIsPrintedWithSerialLineEndings);
+    RUN_TEST(testUiEnvelopeRequiresValidRequestIdentity);
     return UNITY_END();
 }

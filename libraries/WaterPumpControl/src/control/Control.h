@@ -193,6 +193,12 @@ bool parseScheduleRequestAckV2(
     uint16_t length,
     ScheduleRequestResult& result);
 
+bool parseScheduleDayResponseV2(
+    const char* frame,
+    uint16_t length,
+    ScheduleRequest& request,
+    bool& configured);
+
 Decision evaluate(const DecisionContext& context);
 
 bool parseStatusResponse(

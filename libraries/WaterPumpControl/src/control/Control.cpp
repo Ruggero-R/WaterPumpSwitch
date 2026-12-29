@@ -802,6 +802,95 @@ bool parseScheduleRequestAckV2(
     return false;
 }
 
+bool parseScheduleDayResponseV2(
+    const char* frame,
+    uint16_t length,
+    ScheduleRequest& request,
+    bool& configured) {
+    if (frame == nullptr || length == 0) {
+        return false;
+    }
+    const std::string input(frame, length);
+    const std::string prefix =
+        "{\"v\":2,\"type\":\"schedule_day\",\"weekday\":";
+    if (input.compare(0, prefix.size(), prefix) != 0) {
+        return false;
+    }
+    size_t pos = prefix.size();
+    if (pos >= input.size() || input[pos] < '0' || input[pos] > '6') {
+        return false;
+    }
+    ScheduleRequest parsed = {};
+    parsed.weekday = static_cast<uint8_t>(input[pos++] - '0');
+    const std::string config_prefix = ",\"configured\":";
+    if (input.compare(pos, config_prefix.size(), config_prefix) != 0) {
+        return false;
+    }
+    pos += config_prefix.size();
+    bool parsed_configured = false;
+    if (input.compare(pos, 4, "true") == 0) {
+        parsed_configured = true;
+        pos += 4;
+    } else if (input.compare(pos, 5, "false") == 0) {
+        pos += 5;
+    } else {
+        return false;
+    }
+    const std::string periods_prefix = ",\"periods\":[";
+    if (input.compare(pos, periods_prefix.size(), periods_prefix) != 0) {
+        return false;
+    }
+    pos += periods_prefix.size();
+    while (pos < input.size() && input[pos] != ']') {
+        if (parsed.period_count == max_periods_per_weekday ||
+            (parsed.period_count != 0 &&
+             (pos >= input.size() || input[pos++] != ',')) ||
+            pos + 17 > input.size() ||
+            input[pos] != '[' || input[pos + 1] != '"' ||
+            input[pos + 4] != ':' || input[pos + 7] != '"' ||
+            input[pos + 8] != ',' || input[pos + 9] != '"' ||
+            input[pos + 12] != ':' || input[pos + 15] != '"' ||
+            input[pos + 16] != ']') {
+            return false;
+        }
+        const uint8_t offsets[] = {2, 3, 5, 6, 10, 11, 13, 14};
+        for (uint8_t offset : offsets) {
+            if (input[pos + offset] < '0' || input[pos + offset] > '9') {
+                return false;
+            }
+        }
+        const unsigned int start_hour =
+            (input[pos + 2] - '0') * 10 + input[pos + 3] - '0';
+        const unsigned int start_min =
+            (input[pos + 5] - '0') * 10 + input[pos + 6] - '0';
+        const unsigned int end_hour =
+            (input[pos + 10] - '0') * 10 + input[pos + 11] - '0';
+        const unsigned int end_min =
+            (input[pos + 13] - '0') * 10 + input[pos + 14] - '0';
+        if (start_hour > 23 || start_min > 59 || end_hour > 24 ||
+            end_min > 59 || (end_hour == 24 && end_min != 0)) {
+            return false;
+        }
+        parsed.periods[parsed.period_count++] = {
+            static_cast<uint16_t>(start_hour * 60 + start_min),
+            static_cast<uint16_t>(end_hour * 60 + end_min)
+        };
+        pos += 17;
+    }
+    if (input.compare(pos, std::string::npos, "]}") != 0 ||
+        (!parsed_configured && parsed.period_count != 0)) {
+        return false;
+    }
+    ScheduleState validated;
+    if (submitScheduleRequest(validated, parsed) != ScheduleRequestStatus::accepted ||
+        validated.weekdays[parsed.weekday].period_count != parsed.period_count) {
+        return false;
+    }
+    request = parsed;
+    configured = parsed_configured;
+    return true;
+}
+
 void submitGigaClockCorrection(
     GigaClockCorrectionState& state,
     uint32_t elapsed_ms) {

@@ -40,6 +40,8 @@ uint32_t last_client_activity_ms = 0;
 char request_frame[256];
 size_t request_length = 0;
 bool request_overflow = false;
+bool ui_request = false;
+uint32_t ui_request_id = 0;
 
 struct JsonCursor {
     JsonCursor(const char* input, size_t input_length)
@@ -147,6 +149,61 @@ bool beginScheduleRequest(JsonCursor& json, const char* type) {
            json.number(version) && version == 2 &&
            json.take(',') && json.stringEquals("type") &&
            json.take(':') && json.stringEquals(type);
+}
+
+bool unwrapUiRequest(char* frame, size_t& length, uint32_t& id) {
+    JsonCursor json(frame, length);
+    if (!beginScheduleRequest(json, "ui") ||
+        !json.take(',') || !json.stringEquals("id") ||
+        !json.take(':') || !json.number(id) || id == 0 ||
+        !json.take(',') || !json.stringEquals("payload") ||
+        !json.take(':')) {
+        return false;
+    }
+    json.skipWhitespace();
+    if (json.position >= length || frame[json.position] != '{' ||
+        length < json.position + 3 || frame[length - 1] != '}' ||
+        frame[length - 2] != '}') {
+        return false;
+    }
+    length -= json.position + 1;
+    memmove(frame, frame + json.position, length);
+    frame[length] = '\0';
+    return true;
+}
+
+void sendResponse(const char* response) {
+    if (!ui_request) {
+        status_client.println(response);
+        return;
+    }
+    char wrapped[256];
+    const int written = snprintf(
+        wrapped, sizeof(wrapped),
+        "{\"v\":2,\"type\":\"ui_ack\",\"id\":%lu,\"payload\":%s}",
+        static_cast<unsigned long>(ui_request_id), response);
+    if (written < 0 || static_cast<size_t>(written) >= sizeof(wrapped)) {
+        Serial.println("UI response too long");
+        status_client.stop();
+        return;
+    }
+    status_client.println(wrapped);
+}
+
+bool parseScheduleRead(
+    const char* frame,
+    size_t length,
+    uint8_t& weekday) {
+    JsonCursor json(frame, length);
+    uint32_t value = 0;
+    if (!beginScheduleRequest(json, "get_schedule") ||
+        !json.take(',') || !json.stringEquals("weekday") ||
+        !json.take(':') || !json.number(value) || value > 6 ||
+        !json.take('}') || !json.finished()) {
+        return false;
+    }
+    weekday = static_cast<uint8_t>(value);
+    return true;
 }
 
 bool parseScheduleEdit(
@@ -812,6 +869,18 @@ void loop() {
         if (byte == '\n') {
             if (!request_overflow) {
                 request_frame[request_length] = '\0';
+                ui_request = false;
+                ui_request_id = 0;
+                if (strncmp(request_frame, "{\"v\":2,\"type\":\"ui\",", 19) == 0) {
+                    if (!unwrapUiRequest(request_frame, request_length, ui_request_id)) {
+                        Serial.println("Invalid UI request");
+                        status_client.stop();
+                        request_length = 0;
+                        request_overflow = false;
+                        return;
+                    }
+                    ui_request = true;
+                }
                 String request(request_frame);
                 request.trim();
                 if (request == "{\"v\":2,\"type\":\"get_status\"}") {
@@ -874,7 +943,34 @@ void loop() {
                     }
                     strncat(response, "}",
                             sizeof(response) - strlen(response) - 1);
-                    status_client.println(response);
+                    sendResponse(response);
+                } else if (strstr(request.c_str(), "\"get_schedule\"") != nullptr) {
+                    uint8_t weekday = 0;
+                    if (!parseScheduleRead(
+                            request.c_str(), request.length(), weekday)) {
+                        sendResponse(
+                            "{\"v\":2,\"type\":\"schedule_day\",\"result\":\"REJECTED\"}");
+                    } else {
+                        char response[192];
+                        size_t used = snprintf(
+                            response, sizeof(response),
+                            "{\"v\":2,\"type\":\"schedule_day\",\"weekday\":%u,"
+                            "\"configured\":%s,\"periods\":[",
+                            weekday,
+                            retained_schedule.configured ? "true" : "false");
+                        const ScheduleDay& day = retained_schedule.weekdays[weekday];
+                        for (uint8_t index = 0; index < day.period_count; ++index) {
+                            const SchedulePeriod& period = day.periods[index];
+                            used += snprintf(
+                                response + used, sizeof(response) - used,
+                                "%s[\"%02u:%02u\",\"%02u:%02u\"]",
+                                index ? "," : "",
+                                period.start_minute / 60, period.start_minute % 60,
+                                period.end_minute / 60, period.end_minute % 60);
+                        }
+                        snprintf(response + used, sizeof(response) - used, "]}");
+                        sendResponse(response);
+                    }
                 } else if (strstr(request.c_str(), "\"schedule_edit\"") != nullptr) {
                     ScheduleRequest edit = {};
                     bool too_many_periods = false;
@@ -883,7 +979,7 @@ void loop() {
                         too_many_periods);
                     const bool applied = parsed &&
                         applyScheduleEdit(edit, too_many_periods);
-                    status_client.println(
+                    sendResponse(
                         applied
                             ? "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"APPLIED\"}"
                             : "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"REJECTED\"}");
@@ -897,7 +993,7 @@ void loop() {
                     const bool applied = parsed &&
                         applyScheduleCopy(
                             source_weekday, target_weekdays, target_count);
-                    status_client.println(
+                    sendResponse(
                         applied
                             ? "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"APPLIED\"}"
                             : "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"REJECTED\"}");
@@ -940,7 +1036,7 @@ void loop() {
                             applied = saveRetainedClock(candidate_trusted);
 #endif
                             if (!applied) {
-                                status_client.println(
+                                sendResponse(
                                     "{\"v\":2,\"type\":\"confirm_time_ack\","
                                     "\"result\":\"REJECTED\"}");
                             } else {
@@ -961,17 +1057,17 @@ void loop() {
                             const time_t epoch = mktime(&calendar);
                             set_time(epoch);
                             reevaluateConfirmedClock();
-                            status_client.println(
+                            sendResponse(
                                 "{\"v\":2,\"type\":\"confirm_time_ack\","
                                 "\"result\":\"APPLIED\"}");
                             }
                         } else {
-                            status_client.println(
+                            sendResponse(
                                 "{\"v\":2,\"type\":\"confirm_time_ack\","
                                 "\"result\":\"REJECTED\"}");
                         }
                     } else {
-                        status_client.println(
+                        sendResponse(
                             "{\"v\":2,\"type\":\"confirm_time_ack\","
                             "\"result\":\"REJECTED\"}");
                     }

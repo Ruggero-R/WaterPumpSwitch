@@ -6,6 +6,9 @@
 #include <WiFiClient.h>
 #include <cstdio>
 #include <cstring>
+#ifdef ARDUINO
+#include "TouchUi.h"
+#endif
 
 using namespace water_pump;
 
@@ -26,7 +29,7 @@ uint32_t reconnect_delay_ms = 0;
 uint32_t last_connection_response_ms = 0;
 uint8_t reconnect_failures = 0;
 CommunicationStatus displayed_status = CommunicationStatus::unknown;
-char response_frame[256];
+char response_frame[257];
 size_t response_length = 0;
 bool response_overflow = false;
 char serial_frame[257];
@@ -44,6 +47,73 @@ bool giga_clock_correction_requested = false;
 ClockCorrectionStatus displayed_correction =
     ClockCorrectionStatus::unconfirmed;
 bool giga_clock_correction_timeout_printed = false;
+
+#ifdef ARDUINO
+TouchUi::SendResult sendUiRequest(const char* payload, uint32_t& id);
+TouchUi touch_ui(sendUiRequest);
+uint32_t next_ui_id = 0;
+bool ui_connection_was_connected = false;
+
+TouchUi::SendResult sendUiRequest(const char* payload, uint32_t& id) {
+    if (!status_client.connected()) {
+        return TouchUi::SendResult::not_sent;
+    }
+    ++next_ui_id;
+    if (next_ui_id == 0) {
+        ++next_ui_id;
+    }
+    char frame[257];
+    const int length = snprintf(
+        frame, sizeof(frame),
+        "{\"v\":2,\"type\":\"ui\",\"id\":%lu,\"payload\":%s}\n",
+        static_cast<unsigned long>(next_ui_id), payload);
+    if (length < 0 || static_cast<size_t>(length) >= sizeof(frame)) {
+        Serial.println("Touchscreen request too long");
+        return TouchUi::SendResult::not_sent;
+    }
+    id = next_ui_id;
+    if (status_client.print(frame) != static_cast<size_t>(length)) {
+        Serial.println("Failed to send touchscreen request");
+        status_client.stop();
+        return TouchUi::SendResult::unconfirmed;
+    }
+    return TouchUi::SendResult::sent;
+}
+#endif
+
+bool parseUiEnvelope(char* frame, size_t length, uint32_t& id,
+                     const char*& payload, uint16_t& payload_length) {
+    const char prefix[] = "{\"v\":2,\"type\":\"ui_ack\",\"id\":";
+    const char middle[] = ",\"payload\":";
+    size_t pos = sizeof(prefix) - 1;
+    if (length <= pos || memcmp(frame, prefix, pos) != 0) {
+        return false;
+    }
+    uint32_t parsed = 0;
+    bool digit = false;
+    while (pos < length && frame[pos] >= '0' && frame[pos] <= '9') {
+        const uint8_t value = static_cast<uint8_t>(frame[pos++] - '0');
+        if (parsed > (UINT32_MAX - value) / 10) {
+            return false;
+        }
+        parsed = parsed * 10 + value;
+        digit = true;
+    }
+    const size_t middle_length = sizeof(middle) - 1;
+    if (!digit || parsed == 0 || pos + middle_length + 3 > length ||
+        memcmp(frame + pos, middle, middle_length) != 0 ||
+        frame[length - 1] != '}' || frame[length - 2] != '}') {
+        return false;
+    }
+    pos += middle_length;
+    if (frame[pos] != '{') {
+        return false;
+    }
+    id = parsed;
+    payload = frame + pos;
+    payload_length = static_cast<uint16_t>(length - pos - 1);
+    return true;
+}
 
 void printGigaStatus(CommunicationStatus status) {
     Serial.print("Relay command: ");
@@ -171,6 +241,9 @@ void reconnectGiga(uint32_t now_ms) {
 
 void setup() {
     Serial.begin(115200);
+#ifdef ARDUINO
+    touch_ui.begin();
+#endif
     printGigaStatus(CommunicationStatus::unknown);
     status_client.setSocketTimeout(socket_timeout_ms);
     WiFi.begin(SECRET_SSID, SECRET_PASS);
@@ -178,6 +251,12 @@ void setup() {
 
 void loop() {
     uint32_t now_ms = millis();
+#ifdef ARDUINO
+    if (ui_connection_was_connected && !status_client.connected()) {
+        touch_ui.invalidateSchedule();
+        ui_connection_was_connected = false;
+    }
+#endif
     bool serial_confirm_sent = false;
     while (Serial.available()) {
         const int byte = Serial.read();
@@ -189,6 +268,12 @@ void loop() {
                 serial_frame[serial_length] = '\n';
                 serial_frame[serial_length + 1] = '\0';
                 if (status_client.connected()) {
+#ifdef ARDUINO
+                    if (strstr(serial_frame, "\"type\":\"get_status\"") == nullptr &&
+                        strstr(serial_frame, "\"type\":\"get_schedule\"") == nullptr) {
+                        touch_ui.invalidateSchedule();
+                    }
+#endif
                     if (status_client.print(serial_frame) != serial_length + 1) {
                         Serial.println("Failed to send serial request");
                         status_client.stop();
@@ -249,6 +334,22 @@ void loop() {
             break;
         }
         if (byte == '\n') {
+            if (response_length > 0 && response_frame[response_length - 1] == '\r') {
+                --response_length;
+            }
+#ifdef ARDUINO
+            uint32_t ui_id = 0;
+            const char* ui_payload = nullptr;
+            uint16_t ui_payload_length = 0;
+            if (!response_overflow &&
+                parseUiEnvelope(response_frame, response_length, ui_id,
+                                ui_payload, ui_payload_length)) {
+                touch_ui.response(ui_id, ui_payload, ui_payload_length);
+                response_length = 0;
+                response_overflow = false;
+                continue;
+            }
+#endif
             ClockCorrectionStatus correction =
                 ClockCorrectionStatus::unconfirmed;
             bool is_correction_ack = false;
@@ -273,6 +374,16 @@ void loop() {
                         schedule_result == ScheduleRequestResult::applied
                             ? "Applied"
                             : "Rejected");
+                } else if (!response_overflow) {
+                    ScheduleRequest day = {};
+                    bool configured = false;
+                    response_frame[response_length] = '\0';
+                    if (parseScheduleDayResponseV2(
+                            response_frame, response_length, day, configured) ||
+                        strcmp(response_frame,
+                            "{\"v\":2,\"type\":\"schedule_day\",\"result\":\"REJECTED\"}") == 0) {
+                        Serial.println(response_frame);
+                    }
                 }
             }
             if (!is_correction_ack) {
@@ -317,7 +428,7 @@ void loop() {
             }
             response_length = 0;
             response_overflow = false;
-        } else if (response_length < sizeof(response_frame)) {
+        } else if (response_length < sizeof(response_frame) - 1) {
             response_frame[response_length++] = static_cast<char>(byte);
         } else {
             response_overflow = true;
@@ -347,4 +458,12 @@ void loop() {
         status_client.stop();
         scheduleReconnect(millis());
     }
+#ifdef ARDUINO
+    if (ui_connection_was_connected && !status_client.connected()) {
+        touch_ui.invalidateSchedule();
+    }
+    ui_connection_was_connected = status_client.connected();
+    touch_ui.setStatus(giga_status, giga_status_snapshot);
+    touch_ui.tick(millis());
+#endif
 }
