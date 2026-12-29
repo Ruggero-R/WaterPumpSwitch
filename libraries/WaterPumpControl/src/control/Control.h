@@ -14,6 +14,24 @@ enum class PumpOperationConfirmation : uint8_t {
     confirmed_by_independent_evidence
 };
 
+enum class OverrideMode : uint8_t {
+    none,
+    force_off,
+    force_on
+};
+
+enum class ManualOverrideType : uint8_t {
+    none,
+    duration,
+    end_time
+};
+
+enum class OverridePreviewResult : uint8_t {
+    unconfirmed,
+    ready,
+    rejected
+};
+
 struct CalendarClock {
     uint16_t year;
     uint8_t month;
@@ -59,19 +77,11 @@ struct StatusSnapshot {
     PumpOperationConfirmation pump_operation;
     ClockDisplayStatus clock_status;
     NextScheduleTransition next_transition;
-};
-
-struct GigaClockCorrectionState {
-    GigaClockCorrectionState();
-
-    ClockCorrectionStatus status;
-    uint32_t sent_elapsed_ms;
-};
-
-enum class OverrideMode : uint8_t {
-    none,
-    force_off,
-    force_on
+    bool has_current_clock;
+    CalendarClock current_clock;
+    ManualOverrideType override_type;
+    OverrideMode override_mode;
+    CalendarClock override_end;
 };
 
 struct SchedulePeriod {
@@ -169,6 +179,22 @@ struct Decision {
     PumpOperationConfirmation pump_operation;
 };
 
+struct ManualOverrideState {
+    bool active;
+    OverrideMode mode;
+    ManualOverrideType type;
+    uint32_t started_elapsed_ms;
+    uint32_t duration_ms;
+    CalendarClock end;
+};
+
+struct GigaClockCorrectionState {
+    GigaClockCorrectionState();
+
+    ClockCorrectionStatus status;
+    uint32_t sent_elapsed_ms;
+};
+
 struct GigaStatusState {
     GigaStatusState();
 
@@ -211,6 +237,17 @@ bool parseStatusResponseV2(
     uint16_t length,
     StatusSnapshot& status);
 
+bool parseManualOverrideAckV2(
+    const char* frame,
+    uint16_t length,
+    ScheduleRequestResult& result);
+
+bool parseManualOverridePreviewV2(
+    const char* frame,
+    uint16_t length,
+    OverridePreviewResult& result,
+    CalendarClock& end);
+
 bool parseClockCorrectionResponseV2(
     const char* frame,
     uint16_t length,
@@ -227,6 +264,31 @@ ClockCorrectionStatus refreshGigaClockCorrection(
 void acknowledgeGigaClockCorrection(
     GigaClockCorrectionState& state,
     ClockCorrectionStatus result);
+
+void addLocalMinutes(CalendarClock& clock, uint16_t minutes);
+
+bool resolveNextLocalOccurrence(
+    const CalendarClock& now,
+    uint16_t minute_of_day,
+    CalendarClock& end);
+
+bool setDurationOverride(
+    ManualOverrideState& state,
+    OverrideMode mode,
+    uint16_t minutes,
+    uint32_t elapsed_ms,
+    const CalendarClock& now);
+
+bool setEndTimeOverride(
+    ManualOverrideState& state,
+    OverrideMode mode,
+    uint16_t minute_of_day,
+    const CalendarClock& now);
+
+bool refreshManualOverride(
+    ManualOverrideState& state,
+    uint32_t elapsed_ms,
+    const CalendarClock& now);
 
 NextScheduleTransition findNextScheduleTransition(
     const ScheduleState& schedule,

@@ -76,6 +76,7 @@ void resetOptaState() {
     trusted_clock = {false, 0, 0, 0, 0, 0};
     clock_confirmed = false;
     retained_clock_storage_ready = true;
+    manual_override = {};
     schedule_migrated_from_legacy = false;
     migrated_legacy_schedule = ScheduleState();
     migrated_legacy_sequence = 0;
@@ -118,7 +119,7 @@ void testStartsAccessPointAtStaticAddress() {
     fakeNetwork.now_ms = 200;
     loop();
     TEST_ASSERT_EQUAL_STRING(
-        "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"PERSISTED_STATE_UNAVAILABLE\",\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"UNTRUSTED\",\"next_present\":false}",
+        "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"PERSISTED_STATE_UNAVAILABLE\",\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"UNTRUSTED\",\"next_present\":false,\"current_present\":false,\"override_type\":\"NONE\",\"override_mode\":\"NONE\"}",
         fakeNetwork.request.c_str());
 
     fakeNetwork.now_ms = 5199;
@@ -134,7 +135,7 @@ void testStartsAccessPointAtStaticAddress() {
     fakeNetwork.response = "{\"v\":2,\"type\":\"get_status\"}\n";
     loop();
     TEST_ASSERT_EQUAL_STRING(
-        "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"PERSISTED_STATE_UNAVAILABLE\",\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"UNTRUSTED\",\"next_present\":false}",
+        "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"PERSISTED_STATE_UNAVAILABLE\",\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"UNTRUSTED\",\"next_present\":false,\"current_present\":false,\"override_type\":\"NONE\",\"override_mode\":\"NONE\"}",
         fakeNetwork.request.c_str());
 }
 
@@ -266,6 +267,154 @@ void testNextTransitionAtMidnightUsesNextDate() {
     TEST_ASSERT_NOT_EQUAL(
         std::string::npos,
         fakeNetwork.request.find("\"next_relay\":\"OFF\""));
+}
+
+void testManualOverrideApplyReplaceCancelAndExpire() {
+    resetOptaState();
+    retained_slots[0] =
+        makeRetainedScheduleSlot(1, scheduleWithPeriod(1, 600, 700));
+    setup();
+
+    fakeNetwork.incoming_client = true;
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"confirm_time\",\"year\":2026,"
+        "\"month\":12,\"day\":28,\"weekday\":1,\"minute\":610}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"confirm_time_ack\",\"result\":\"APPLIED\"}",
+        fakeNetwork.request.c_str());
+    TEST_ASSERT_EQUAL_INT(RelayCommand::on, opta_relay_command);
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"preview_override\",\"mode\":\"OFF\","
+        "\"kind\":\"DURATION\",\"minutes\":5,\"expected_year\":2026,"
+        "\"expected_month\":12,\"expected_day\":28,"
+        "\"expected_minute\":610}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"override_preview\",\"result\":\"READY\","
+        "\"end_year\":2026,\"end_month\":12,\"end_day\":28,"
+        "\"end_weekday\":1,\"end_minute\":615}",
+        fakeNetwork.request.c_str());
+    TEST_ASSERT_FALSE(manual_override.active);
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"manual_override\",\"mode\":\"OFF\","
+        "\"kind\":\"DURATION\",\"minutes\":5,\"expected_year\":2026,"
+        "\"expected_month\":12,\"expected_day\":28,"
+        "\"expected_minute\":610,\"expected_end_year\":2026,"
+        "\"expected_end_month\":12,\"expected_end_day\":28,"
+        "\"expected_end_minute\":620}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"override_ack\",\"result\":\"REJECTED\"}",
+        fakeNetwork.request.c_str());
+    TEST_ASSERT_FALSE(manual_override.active);
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"manual_override\",\"mode\":\"OFF\","
+        "\"kind\":\"DURATION\",\"minutes\":5,\"expected_year\":2026,"
+        "\"expected_month\":12,\"expected_day\":28,"
+        "\"expected_minute\":610,\"expected_end_year\":2026,"
+        "\"expected_end_month\":12,\"expected_end_day\":28,"
+        "\"expected_end_minute\":615}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"override_ack\",\"result\":\"APPLIED\"}",
+        fakeNetwork.request.c_str());
+    TEST_ASSERT_EQUAL_INT(OverrideMode::force_off, manual_override.mode);
+    TEST_ASSERT_EQUAL_INT(RelayCommand::off, opta_relay_command);
+
+    fakeNetwork.response = "{\"v\":2,\"type\":\"get_status\"}\n";
+    loop();
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos, fakeNetwork.request.find("\"override_type\":\"DURATION\""));
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos, fakeNetwork.request.find("\"override_mode\":\"OFF\""));
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos, fakeNetwork.request.find("\"override_minute\":615"));
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"manual_override\",\"mode\":\"ON\","
+        "\"kind\":\"DURATION\",\"minutes\":60,\"expected_year\":2026,"
+        "\"expected_month\":12,\"expected_day\":28,"
+        "\"expected_minute\":609}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"override_ack\",\"result\":\"REJECTED\"}",
+        fakeNetwork.request.c_str());
+    TEST_ASSERT_EQUAL_INT(OverrideMode::force_off, manual_override.mode);
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"manual_override\",\"mode\":\"ON\","
+        "\"kind\":\"DURATION\",\"minutes\":7,\"expected_year\":2026,"
+        "\"expected_month\":12,\"expected_day\":28,"
+        "\"expected_minute\":610}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"override_ack\",\"result\":\"REJECTED\"}",
+        fakeNetwork.request.c_str());
+    TEST_ASSERT_EQUAL_INT(OverrideMode::force_off, manual_override.mode);
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"manual_override\",\"mode\":\"ON\","
+        "\"kind\":\"END_TIME\",\"end_minute\":660,"
+        "\"expected_year\":2026,\"expected_month\":12,"
+        "\"expected_day\":28,\"expected_minute\":610,"
+        "\"expected_end_year\":2026,\"expected_end_month\":12,"
+        "\"expected_end_day\":28,\"expected_end_minute\":660}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"override_ack\",\"result\":\"APPLIED\"}",
+        fakeNetwork.request.c_str());
+    TEST_ASSERT_EQUAL_INT(OverrideMode::force_on, manual_override.mode);
+    TEST_ASSERT_EQUAL_INT(ManualOverrideType::end_time, manual_override.type);
+    TEST_ASSERT_EQUAL_INT(RelayCommand::on, opta_relay_command);
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"cancel_override\"}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"override_ack\",\"result\":\"APPLIED\"}",
+        fakeNetwork.request.c_str());
+    TEST_ASSERT_FALSE(manual_override.active);
+    TEST_ASSERT_EQUAL_INT(RelayCommand::on, opta_relay_command);
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"manual_override\",\"mode\":\"OFF\","
+        "\"kind\":\"DURATION\",\"minutes\":5,\"expected_year\":2026,"
+        "\"expected_month\":12,\"expected_day\":28,"
+        "\"expected_minute\":610}\n";
+    loop();
+    TEST_ASSERT_TRUE(manual_override.active);
+    fakeNetwork.now_ms += 300000;
+    fakeNetwork.response = "{\"v\":2,\"type\":\"get_status\"}\n";
+    loop();
+    TEST_ASSERT_FALSE(manual_override.active);
+    TEST_ASSERT_EQUAL_INT(RelayCommand::on, opta_relay_command);
+}
+
+void testManualOverrideIsDiscardedByRestart() {
+    resetOptaState();
+    retained_slots[0] =
+        makeRetainedScheduleSlot(1, scheduleWithPeriod(1, 600, 700));
+    setup();
+    fakeNetwork.incoming_client = true;
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"confirm_time\",\"year\":2026,"
+        "\"month\":12,\"day\":28,\"weekday\":1,\"minute\":610}\n";
+    loop();
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"manual_override\",\"mode\":\"OFF\","
+        "\"kind\":\"DURATION\",\"minutes\":60,\"expected_year\":2026,"
+        "\"expected_month\":12,\"expected_day\":28,"
+        "\"expected_minute\":610}\n";
+    loop();
+    TEST_ASSERT_TRUE(manual_override.active);
+
+    setup();
+    TEST_ASSERT_FALSE(manual_override.active);
+    TEST_ASSERT_EQUAL_INT(RelayCommand::on, opta_relay_command);
 }
 
 void testScheduleEditCopyAndRejectAreAcknowledgedEndToEnd() {
@@ -482,6 +631,8 @@ int main() {
     RUN_TEST(testOwnerClockCorrectionReturnsAppliedOrRejected);
     RUN_TEST(testScheduleTracksRtcWithoutConnectedClient);
     RUN_TEST(testNextTransitionAtMidnightUsesNextDate);
+    RUN_TEST(testManualOverrideApplyReplaceCancelAndExpire);
+    RUN_TEST(testManualOverrideIsDiscardedByRestart);
     RUN_TEST(testScheduleEditCopyAndRejectAreAcknowledgedEndToEnd);
     RUN_TEST(testScheduleReadReportsAcceptedDataWithoutChangingIt);
     RUN_TEST(testUiResponsesCarryRequestIdentityWithoutChangingSerialResponses);

@@ -1,11 +1,14 @@
 #include "Control.h"
 
 #include <cctype>
+#include <cstdio>
 #include <string>
 
 namespace water_pump {
 
 namespace {
+
+bool isValidCalendarDate(const CalendarClock& clock);
 
 void advanceLocalCalendar(CalendarClock& clock, uint8_t days) {
     for (uint8_t index = 0; index < days; ++index) {
@@ -400,6 +403,18 @@ bool parseStatusResponseV2(
     bool saw_next_weekday = false;
     bool saw_next_minute = false;
     bool saw_next_relay = false;
+    bool saw_current_present = false;
+    bool saw_current_year = false;
+    bool saw_current_month = false;
+    bool saw_current_day = false;
+    bool saw_current_weekday = false;
+    bool saw_current_minute = false;
+    bool saw_override_type = false;
+    bool saw_override_mode = false;
+    bool saw_override_year = false;
+    bool saw_override_month = false;
+    bool saw_override_day = false;
+    bool saw_override_minute = false;
     StatusSnapshot parsed = {
         RelayCommand::off,
         RecoveryFaultStatus::none,
@@ -457,11 +472,50 @@ bool parseStatusResponseV2(
                 return false;
             }
             saw_next_present = true;
-        } else if (key == "next_year" ||
+        } else if (key == "current_present" ||
+                   key == "current_year" ||
+                   key == "current_month" ||
+                   key == "current_day" ||
+                   key == "current_weekday" ||
+                   key == "current_minute" ||
+                   key == "override_year" ||
+                   key == "override_month" ||
+                   key == "override_day" ||
+                   key == "override_minute" ||
+                   key == "next_year" ||
                    key == "next_month" ||
                    key == "next_day" ||
                    key == "next_weekday" ||
                    key == "next_minute") {
+            if (key == "current_present") {
+                if (saw_current_present) {
+                    return false;
+                }
+                if (response.compare(position, 4, "true") == 0) {
+                    parsed.has_current_clock = true;
+                    position += 4;
+                } else if (response.compare(position, 5, "false") == 0) {
+                    parsed.has_current_clock = false;
+                    position += 5;
+                } else {
+                    return false;
+                }
+                saw_current_present = true;
+                while (position < response.size() &&
+                       isspace(static_cast<unsigned char>(response[position]))) {
+                    ++position;
+                }
+                if (position < response.size() && response[position] == ',') {
+                    ++position;
+                } else if (position < response.size() &&
+                           response[position] == '}') {
+                    ++position;
+                    break;
+                } else {
+                    return false;
+                }
+                continue;
+            }
             uint32_t value = 0;
             bool saw_digit = false;
             while (position < response.size() &&
@@ -473,7 +527,36 @@ bool parseStatusResponseV2(
             if (!saw_digit) {
                 return false;
             }
-            if (key == "next_year") {
+            if (key == "current_year") {
+                parsed.current_clock.year = static_cast<uint16_t>(value);
+                saw_current_year = true;
+            } else if (key == "current_month") {
+                parsed.current_clock.month = static_cast<uint8_t>(value);
+                saw_current_month = true;
+            } else if (key == "current_day") {
+                parsed.current_clock.day = static_cast<uint8_t>(value);
+                saw_current_day = true;
+            } else if (key == "current_weekday") {
+                parsed.current_clock.weekday = static_cast<uint8_t>(value);
+                saw_current_weekday = true;
+            } else if (key == "current_minute") {
+                parsed.current_clock.minute_of_day =
+                    static_cast<uint16_t>(value);
+                saw_current_minute = true;
+            } else if (key == "override_year") {
+                parsed.override_end.year = static_cast<uint16_t>(value);
+                saw_override_year = true;
+            } else if (key == "override_month") {
+                parsed.override_end.month = static_cast<uint8_t>(value);
+                saw_override_month = true;
+            } else if (key == "override_day") {
+                parsed.override_end.day = static_cast<uint8_t>(value);
+                saw_override_day = true;
+            } else if (key == "override_minute") {
+                parsed.override_end.minute_of_day =
+                    static_cast<uint16_t>(value);
+                saw_override_minute = true;
+            } else if (key == "next_year") {
                 parsed.next_transition.clock.year =
                     static_cast<uint16_t>(value);
                 saw_next_year = true;
@@ -506,7 +589,35 @@ bool parseStatusResponseV2(
             const std::string value =
                 response.substr(value_start, value_end - value_start);
             position = value_end + 1;
-            if (key == "relay_command") {
+            if (key == "override_type") {
+                if (saw_override_type) {
+                    return false;
+                }
+                if (value == "NONE") {
+                    parsed.override_type = ManualOverrideType::none;
+                } else if (value == "DURATION") {
+                    parsed.override_type = ManualOverrideType::duration;
+                } else if (value == "END_TIME") {
+                    parsed.override_type = ManualOverrideType::end_time;
+                } else {
+                    return false;
+                }
+                saw_override_type = true;
+            } else if (key == "override_mode") {
+                if (saw_override_mode) {
+                    return false;
+                }
+                if (value == "NONE") {
+                    parsed.override_mode = OverrideMode::none;
+                } else if (value == "OFF") {
+                    parsed.override_mode = OverrideMode::force_off;
+                } else if (value == "ON") {
+                    parsed.override_mode = OverrideMode::force_on;
+                } else {
+                    return false;
+                }
+                saw_override_mode = true;
+            } else if (key == "relay_command") {
                 if (saw_relay || (value != "ON" && value != "OFF")) {
                     return false;
                 }
@@ -604,8 +715,215 @@ bool parseStatusResponseV2(
             return false;
         }
     }
+    if (saw_current_present !=
+        (saw_current_year && saw_current_month && saw_current_day &&
+         saw_current_weekday && saw_current_minute)) {
+        return false;
+    }
+    if (parsed.has_current_clock &&
+        !isValidCalendarDate(parsed.current_clock)) {
+        return false;
+    }
+    if (saw_override_type != saw_override_mode) {
+        return false;
+    }
+    if (parsed.override_type == ManualOverrideType::none) {
+        if (parsed.override_mode != OverrideMode::none ||
+            saw_override_year || saw_override_month ||
+            saw_override_day || saw_override_minute) {
+            return false;
+        }
+    } else if (parsed.override_mode == OverrideMode::none ||
+               !saw_override_year || !saw_override_month ||
+               !saw_override_day || !saw_override_minute ||
+               !isValidCalendarDate(parsed.override_end)) {
+        return false;
+    }
     status = parsed;
     return true;
+}
+
+bool parseManualOverrideAckV2(
+    const char* frame,
+    uint16_t length,
+    ScheduleRequestResult& result) {
+    if (frame == nullptr || length == 0) {
+        return false;
+    }
+    std::string response(frame, length);
+    while (!response.empty() &&
+           (response.back() == '\n' || response.back() == '\r')) {
+        response.pop_back();
+    }
+    if (response == "{\"v\":2,\"type\":\"override_ack\","
+                    "\"result\":\"APPLIED\"}") {
+        result = ScheduleRequestResult::applied;
+        return true;
+    }
+    if (response == "{\"v\":2,\"type\":\"override_ack\","
+                    "\"result\":\"REJECTED\"}") {
+        result = ScheduleRequestResult::rejected;
+        return true;
+    }
+    return false;
+}
+
+bool parseManualOverridePreviewV2(
+    const char* frame,
+    uint16_t length,
+    OverridePreviewResult& result,
+    CalendarClock& end) {
+    if (frame == nullptr || length == 0) {
+        return false;
+    }
+    std::string response(frame, length);
+    while (!response.empty() &&
+           (response.back() == '\n' || response.back() == '\r')) {
+        response.pop_back();
+    }
+    if (response ==
+        "{\"v\":2,\"type\":\"override_preview\",\"result\":\"REJECTED\"}") {
+        result = OverridePreviewResult::rejected;
+        return true;
+    }
+    unsigned int year = 0;
+    unsigned int month = 0;
+    unsigned int day = 0;
+    unsigned int weekday = 0;
+    unsigned int minute = 0;
+    int consumed = 0;
+    if (sscanf(
+            response.c_str(),
+            "{\"v\":2,\"type\":\"override_preview\",\"result\":\"READY\","
+            "\"end_year\":%u,\"end_month\":%u,\"end_day\":%u,"
+            "\"end_weekday\":%u,\"end_minute\":%u}%n",
+            &year, &month, &day, &weekday, &minute, &consumed) != 5 ||
+        consumed != static_cast<int>(response.size())) {
+        return false;
+    }
+    if (year > UINT16_MAX || month > UINT8_MAX ||
+        day > UINT8_MAX || weekday > UINT8_MAX ||
+        minute >= 1440) {
+        return false;
+    }
+    const CalendarClock parsed = {
+        static_cast<uint16_t>(year),
+        static_cast<uint8_t>(month),
+        static_cast<uint8_t>(day),
+        static_cast<uint8_t>(weekday),
+        static_cast<uint16_t>(minute)
+    };
+    if (!isValidCalendarDate(parsed)) {
+        return false;
+    }
+    end = parsed;
+    result = OverridePreviewResult::ready;
+    return true;
+}
+
+void addLocalMinutes(CalendarClock& clock, uint16_t minutes) {
+    const uint32_t total =
+        static_cast<uint32_t>(clock.minute_of_day) + minutes;
+    const uint8_t days = static_cast<uint8_t>(total / 1440);
+    advanceLocalCalendar(clock, days);
+    clock.minute_of_day = total % 1440;
+}
+
+bool resolveNextLocalOccurrence(
+    const CalendarClock& now,
+    uint16_t minute_of_day,
+    CalendarClock& end) {
+    if (!isValidCalendarDate(now) || minute_of_day >= 1440) {
+        return false;
+    }
+    end = now;
+    if (minute_of_day <= now.minute_of_day) {
+        advanceLocalCalendar(end, 1);
+        if (end.year > 2100) {
+            return false;
+        }
+    }
+    end.minute_of_day = minute_of_day;
+    return true;
+}
+
+bool setDurationOverride(
+    ManualOverrideState& state,
+    OverrideMode mode,
+    uint16_t minutes,
+    uint32_t elapsed_ms,
+    const CalendarClock& now) {
+    if ((mode != OverrideMode::force_on &&
+         mode != OverrideMode::force_off) ||
+        minutes < 5 || minutes > 1440 || minutes % 5 != 0 ||
+        !isValidCalendarDate(now)) {
+        return false;
+    }
+    ManualOverrideState replacement = {
+        true,
+        mode,
+        ManualOverrideType::duration,
+        elapsed_ms,
+        static_cast<uint32_t>(minutes) * 60u * 1000u,
+        now
+    };
+    addLocalMinutes(replacement.end, minutes);
+    if (replacement.end.year > 2100) {
+        return false;
+    }
+    state = replacement;
+    return true;
+}
+
+bool setEndTimeOverride(
+    ManualOverrideState& state,
+    OverrideMode mode,
+    uint16_t minute_of_day,
+    const CalendarClock& now) {
+    if (mode != OverrideMode::force_on &&
+        mode != OverrideMode::force_off) {
+        return false;
+    }
+    CalendarClock end = {};
+    if (!resolveNextLocalOccurrence(now, minute_of_day, end)) {
+        return false;
+    }
+    state = {
+        true,
+        mode,
+        ManualOverrideType::end_time,
+        0,
+        0,
+        end
+    };
+    return true;
+}
+
+bool refreshManualOverride(
+    ManualOverrideState& state,
+    uint32_t elapsed_ms,
+    const CalendarClock& now) {
+    if (!state.active) {
+        return false;
+    }
+    bool expired = false;
+    if (state.type == ManualOverrideType::duration) {
+        expired =
+            elapsed_ms - state.started_elapsed_ms >= state.duration_ms;
+    } else if (state.type == ManualOverrideType::end_time &&
+               isValidCalendarDate(now)) {
+        expired = now.year > state.end.year ||
+            (now.year == state.end.year && now.month > state.end.month) ||
+            (now.year == state.end.year && now.month == state.end.month &&
+             now.day > state.end.day) ||
+            (now.year == state.end.year && now.month == state.end.month &&
+             now.day == state.end.day &&
+             now.minute_of_day >= state.end.minute_of_day);
+    }
+    if (expired) {
+        state = {};
+    }
+    return expired;
 }
 
 void acknowledgeGigaStatus(

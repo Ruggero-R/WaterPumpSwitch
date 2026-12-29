@@ -21,9 +21,12 @@ public:
 private:
     enum class Page : uint8_t {
         home, schedule, period, copy, clock, confirm_save, confirm_copy,
-        confirm_clock, confirm_initialize
+        confirm_clock, confirm_initialize, override, confirm_override
     };
-    enum class Pending : uint8_t { none, read_day, save, copy, clock };
+    enum class Pending : uint8_t {
+        none, read_day, save, copy, clock, override_preview, override,
+        cancel_override
+    };
 
     void draw();
     void press(int x, int y);
@@ -31,6 +34,10 @@ private:
     void sendSave();
     void sendCopy();
     void sendClock();
+    void sendOverridePreview();
+    void sendOverride();
+    void sendOverrideRequest(bool preview);
+    void sendCancelOverride();
     bool send(const char* payload, Pending kind);
     void message(const char* text);
 
@@ -55,6 +62,12 @@ private:
     uint8_t period_index_;
     uint8_t copy_targets_;
     uint8_t clock_field_;
+    water_pump::OverrideMode override_mode_;
+    water_pump::ManualOverrideType override_type_;
+    uint16_t override_minutes_;
+    uint16_t override_end_minute_;
+    water_pump::CalendarClock override_base_;
+    water_pump::CalendarClock override_preview_;
     water_pump::ScheduleRequest day_;
     water_pump::SchedulePeriod period_;
     water_pump::CalendarClock clock_;

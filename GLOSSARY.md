@@ -19,8 +19,9 @@ A scheduled period that ends on a later weekday than its start.
 
 **Manual override**:
 A temporary, owner-selected request for the **recirculation pump** to be on or
-off, regardless of the **weekly schedule**. It has an owner-selected duration
-and does not change the schedule.
+off, regardless of the **weekly schedule**. It expires after an elapsed
+duration or at an owner-selected local end time and does not change the
+schedule. Manual overrides are not retained across power loss.
 
 **Maintenance bypass**:
 A physical, professionally approved operating function that is separate from

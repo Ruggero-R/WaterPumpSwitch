@@ -29,7 +29,7 @@ uint32_t reconnect_delay_ms = 0;
 uint32_t last_connection_response_ms = 0;
 uint8_t reconnect_failures = 0;
 CommunicationStatus displayed_status = CommunicationStatus::unknown;
-char response_frame[257];
+char response_frame[512];
 size_t response_length = 0;
 bool response_overflow = false;
 char serial_frame[257];
@@ -62,7 +62,7 @@ TouchUi::SendResult sendUiRequest(const char* payload, uint32_t& id) {
     if (next_ui_id == 0) {
         ++next_ui_id;
     }
-    char frame[257];
+    char frame[384];
     const int length = snprintf(
         frame, sizeof(frame),
         "{\"v\":2,\"type\":\"ui\",\"id\":%lu,\"payload\":%s}\n",
@@ -204,6 +204,25 @@ void printGigaStatus(CommunicationStatus status) {
             Serial.println("Unconfirmed");
         }
     }
+
+    Serial.print("Manual override: ");
+    if (!giga_status.has_acknowledged_status) {
+        Serial.println("Unknown");
+    } else if (giga_status_snapshot.override_type == ManualOverrideType::none) {
+        Serial.println("None");
+    } else {
+        const CalendarClock& end = giga_status_snapshot.override_end;
+        Serial.print(giga_status_snapshot.override_mode == OverrideMode::force_on
+                         ? "ON until "
+                         : "OFF until ");
+        char override_line[64];
+        snprintf(
+            override_line, sizeof(override_line),
+            "%04u-%02u-%02u %02u:%02u",
+            end.year, end.month, end.day,
+            end.minute_of_day / 60, end.minute_of_day % 60);
+        Serial.println(override_line);
+    }
 }
 
 void scheduleReconnect(uint32_t now_ms) {
@@ -270,7 +289,9 @@ void loop() {
                 if (status_client.connected()) {
 #ifdef ARDUINO
                     if (strstr(serial_frame, "\"type\":\"get_status\"") == nullptr &&
-                        strstr(serial_frame, "\"type\":\"get_schedule\"") == nullptr) {
+                        strstr(serial_frame, "\"type\":\"get_schedule\"") == nullptr &&
+                        strstr(serial_frame, "\"type\":\"manual_override\"") == nullptr &&
+                        strstr(serial_frame, "\"type\":\"cancel_override\"") == nullptr) {
                         touch_ui.invalidateSchedule();
                     }
 #endif
@@ -374,6 +395,15 @@ void loop() {
                         schedule_result == ScheduleRequestResult::applied
                             ? "Applied"
                             : "Rejected");
+                } else if (!response_overflow &&
+                           parseManualOverrideAckV2(
+                               response_frame, response_length,
+                               schedule_result)) {
+                    Serial.print("Manual override: ");
+                    Serial.println(
+                        schedule_result == ScheduleRequestResult::applied
+                            ? "Applied"
+                            : "Rejected");
                 } else if (!response_overflow) {
                     ScheduleRequest day = {};
                     bool configured = false;
@@ -406,6 +436,24 @@ void loop() {
                         snapshot.fault != giga_status_snapshot.fault ||
                         snapshot.pump_operation != giga_status_snapshot.pump_operation ||
                         snapshot.clock_status != giga_status_snapshot.clock_status ||
+                        snapshot.override_type != giga_status_snapshot.override_type ||
+                        snapshot.override_mode != giga_status_snapshot.override_mode ||
+                        snapshot.override_end.year != giga_status_snapshot.override_end.year ||
+                        snapshot.override_end.month != giga_status_snapshot.override_end.month ||
+                        snapshot.override_end.day != giga_status_snapshot.override_end.day ||
+                        snapshot.override_end.minute_of_day !=
+                            giga_status_snapshot.override_end.minute_of_day ||
+                        snapshot.has_current_clock !=
+                            giga_status_snapshot.has_current_clock ||
+                        (snapshot.has_current_clock &&
+                         (snapshot.current_clock.year !=
+                              giga_status_snapshot.current_clock.year ||
+                          snapshot.current_clock.month !=
+                              giga_status_snapshot.current_clock.month ||
+                          snapshot.current_clock.day !=
+                              giga_status_snapshot.current_clock.day ||
+                          snapshot.current_clock.minute_of_day !=
+                              giga_status_snapshot.current_clock.minute_of_day)) ||
                         next.has_transition != previous_next.has_transition ||
                         (next.has_transition &&
                          (next.clock.year != previous_next.clock.year ||

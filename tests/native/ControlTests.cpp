@@ -581,6 +581,122 @@ void testStatusProtocolV2KeepsFaultAndPumpConfirmationDistinct() {
         without_pump_confirmation,
         sizeof(without_pump_confirmation) - 1,
         status));
+
+    const char with_override[] =
+        "{\"v\":2,\"relay_command\":\"ON\",\"fault\":\"NONE\","
+        "\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"TRUSTED\","
+        "\"next_present\":false,\"current_present\":true,"
+        "\"current_year\":2026,\"current_month\":12,\"current_day\":28,"
+        "\"current_weekday\":1,\"current_minute\":600,"
+        "\"override_type\":\"DURATION\",\"override_mode\":\"ON\","
+        "\"override_year\":2026,\"override_month\":12,"
+        "\"override_day\":28,\"override_minute\":660}\n";
+    TEST_ASSERT_TRUE(parseStatusResponseV2(
+        with_override, sizeof(with_override) - 1, status));
+    TEST_ASSERT_TRUE(status.has_current_clock);
+    TEST_ASSERT_EQUAL_UINT16(600, status.current_clock.minute_of_day);
+    TEST_ASSERT_EQUAL_INT(
+        ManualOverrideType::duration, status.override_type);
+    TEST_ASSERT_EQUAL_INT(OverrideMode::force_on, status.override_mode);
+    TEST_ASSERT_EQUAL_UINT16(660, status.override_end.minute_of_day);
+}
+
+void testDurationOverrideExpiresByElapsedTimeAcrossRollover() {
+    ManualOverrideState state = {};
+    const uint32_t started = UINT32_MAX - 1000;
+    TEST_ASSERT_TRUE(setDurationOverride(
+        state, OverrideMode::force_on, 5, started,
+        {2026, 12, 28, 1, 1410}));
+    TEST_ASSERT_EQUAL_INT(ManualOverrideType::duration, state.type);
+    TEST_ASSERT_EQUAL_INT(RelayCommand::on,
+        evaluate({true, ScheduleState(),
+                  {ClockStatus::valid, 1, 600}, state.mode}).command);
+    TEST_ASSERT_FALSE(refreshManualOverride(
+        state, started + 299999u, {2026, 12, 28, 1, 600}));
+    TEST_ASSERT_TRUE(refreshManualOverride(
+        state, started + 300000u, {2026, 12, 28, 1, 600}));
+    TEST_ASSERT_FALSE(state.active);
+}
+
+void testEndTimeOverrideUsesNextWallClockOccurrenceAndExpiresAtCrossing() {
+    ManualOverrideState state = {};
+    const CalendarClock before_end = {2026, 12, 28, 1, 659};
+    TEST_ASSERT_TRUE(setEndTimeOverride(
+        state, OverrideMode::force_off, 660, before_end));
+    TEST_ASSERT_EQUAL_UINT8(28, state.end.day);
+    TEST_ASSERT_EQUAL_UINT16(660, state.end.minute_of_day);
+    TEST_ASSERT_FALSE(refreshManualOverride(
+        state, 0, {2026, 12, 28, 1, 659}));
+    TEST_ASSERT_TRUE(refreshManualOverride(
+        state, 0, {2026, 12, 28, 1, 660}));
+    TEST_ASSERT_FALSE(state.active);
+
+    TEST_ASSERT_TRUE(setEndTimeOverride(
+        state, OverrideMode::force_on, 600,
+        {2026, 12, 28, 1, 660}));
+    TEST_ASSERT_EQUAL_UINT8(29, state.end.day);
+    TEST_ASSERT_EQUAL_UINT8(2, state.end.weekday);
+
+    TEST_ASSERT_TRUE(setEndTimeOverride(
+        state, OverrideMode::force_on, 90,
+        {2026, 11, 1, 0, 89}));
+    TEST_ASSERT_FALSE(refreshManualOverride(
+        state, 0, {2026, 11, 1, 0, 60}));
+    TEST_ASSERT_FALSE(refreshManualOverride(
+        state, 0, {2026, 11, 1, 0, 89}));
+    TEST_ASSERT_TRUE(refreshManualOverride(
+        state, 0, {2026, 11, 1, 0, 90}));
+
+    TEST_ASSERT_TRUE(setEndTimeOverride(
+        state, OverrideMode::force_off, 150,
+        {2026, 3, 8, 0, 110}));
+    TEST_ASSERT_TRUE(refreshManualOverride(
+        state, 0, {2026, 3, 8, 0, 180}));
+}
+
+void testInvalidOverrideRequestsDoNotChangeActiveState() {
+    ManualOverrideState state = {};
+    TEST_ASSERT_TRUE(setDurationOverride(
+        state, OverrideMode::force_on, 60, 10,
+        {2026, 12, 28, 1, 600}));
+    const ManualOverrideState before = state;
+    TEST_ASSERT_FALSE(setDurationOverride(
+        state, OverrideMode::force_off, 7, 20,
+        {2026, 12, 28, 1, 600}));
+    TEST_ASSERT_FALSE(setEndTimeOverride(
+        state, OverrideMode::none, 660, {2026, 12, 28, 1, 600}));
+    TEST_ASSERT_EQUAL_INT(before.mode, state.mode);
+    TEST_ASSERT_EQUAL_UINT32(
+        before.started_elapsed_ms, state.started_elapsed_ms);
+}
+
+void testManualOverrideAcknowledgementParsingIsExplicit() {
+    ScheduleRequestResult result = ScheduleRequestResult::unconfirmed;
+    const char applied[] =
+        "{\"v\":2,\"type\":\"override_ack\",\"result\":\"APPLIED\"}\n";
+    TEST_ASSERT_TRUE(parseManualOverrideAckV2(
+        applied, sizeof(applied) - 1, result));
+    TEST_ASSERT_EQUAL_INT(ScheduleRequestResult::applied, result);
+    const char invalid[] =
+        "{\"v\":2,\"type\":\"override_ack\",\"result\":\"UNKNOWN\"}";
+    TEST_ASSERT_FALSE(parseManualOverrideAckV2(
+        invalid, sizeof(invalid) - 1, result));
+
+    OverridePreviewResult preview = OverridePreviewResult::unconfirmed;
+    CalendarClock end = {};
+    const char ready[] =
+        "{\"v\":2,\"type\":\"override_preview\",\"result\":\"READY\","
+        "\"end_year\":2026,\"end_month\":12,\"end_day\":29,"
+        "\"end_weekday\":2,\"end_minute\":600}\n";
+    TEST_ASSERT_TRUE(parseManualOverridePreviewV2(
+        ready, sizeof(ready) - 1, preview, end));
+    TEST_ASSERT_EQUAL_INT(OverridePreviewResult::ready, preview);
+    TEST_ASSERT_EQUAL_UINT8(29, end.day);
+    const char rejected[] =
+        "{\"v\":2,\"type\":\"override_preview\",\"result\":\"REJECTED\"}";
+    TEST_ASSERT_TRUE(parseManualOverridePreviewV2(
+        rejected, sizeof(rejected) - 1, preview, end));
+    TEST_ASSERT_EQUAL_INT(OverridePreviewResult::rejected, preview);
 }
 
 }
@@ -611,5 +727,9 @@ int main() {
     RUN_TEST(testRetainedScheduleRejectsMissingInvalidAndUnsupportedSlots);
     RUN_TEST(testClockTrustRequiresPlausibleCalendarAndNoRegression);
     RUN_TEST(testStatusProtocolV2KeepsFaultAndPumpConfirmationDistinct);
+    RUN_TEST(testDurationOverrideExpiresByElapsedTimeAcrossRollover);
+    RUN_TEST(testEndTimeOverrideUsesNextWallClockOccurrenceAndExpiresAtCrossing);
+    RUN_TEST(testInvalidOverrideRequestsDoNotChangeActiveState);
+    RUN_TEST(testManualOverrideAcknowledgementParsingIsExplicit);
     return UNITY_END();
 }
