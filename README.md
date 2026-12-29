@@ -10,22 +10,23 @@ disconnect the GIGA retries the Wi-Fi and TCP connections with bounded backoff.
 ## Touchscreen
 
 Use the GIGA Display Shield in landscape orientation with the USB connector on
-the right.
+the right. The touchscreen uses an Italian, high-contrast 800 × 480 layout.
 
 The home screen shows communication freshness, the last acknowledged relay
 command, pump-operation confirmation, recovery fault, clock trust, and the next
 scheduled transition. Values marked stale are not current. A relay command
 does not establish that the pump is operating.
 
-Choose **Schedule** to read a weekday from the Opta. Tap a period to edit it,
-or use **Add** or **Remove**; **Save** replaces that day's complete set only
-after confirmation. **Copy** replaces selected weekdays' complete sets after
-confirmation. Reload discards unsaved changes. If no valid schedule can be
+Choose **Programmazione** to read a weekday from the Opta. Days are shown
+Monday through Sunday. Tap a period to edit it in five-minute steps, or use
+**Aggiungi** or **Rimuovi**; **Salva** replaces that day's complete set only
+after confirmation. **Copia** replaces selected weekdays' complete sets after
+confirmation. **Rileggi** discards unsaved changes. If no valid schedule can be
 read, the display warns before offering to initialize one; initialization can
 replace unavailable retained data. A lost connection requires a fresh read
 before further editing.
 
-Choose **Set clock** to enter local date and time, then review and confirm the
+Choose **Imposta orologio** to enter local date and time, then review and confirm the
 value. The displayed entry is not automatically synchronized. Schedule and
 clock changes are shown as Applying until the Opta acknowledges them. An
 accepted schedule change cancels an active override; saving the already
@@ -33,7 +34,7 @@ accepted schedule leaves that override active. Rejections show a concise
 reason. If a result is unconfirmed, check the accepted state before retrying;
 writes are not automatically retried.
 
-Choose **Override** to request a temporary ON or OFF state. Duration can be
+Choose **Forzatura ON/OFF** to request a temporary ON or OFF state. Duration can be
 selected from 5 minutes through 24 hours in 5-minute increments, with common
 shortcuts and a one-hour default. Alternatively, choose a local end time; the
 display resolves it to the next occurrence and shows the date and time before
