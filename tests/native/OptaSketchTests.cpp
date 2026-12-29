@@ -307,7 +307,8 @@ void testManualOverrideApplyReplaceCancelAndExpire() {
         "\"expected_end_minute\":620}\n";
     loop();
     TEST_ASSERT_EQUAL_STRING(
-        "{\"v\":2,\"type\":\"override_ack\",\"result\":\"REJECTED\"}",
+        "{\"v\":2,\"type\":\"override_ack\",\"result\":\"REJECTED\","
+        "\"reason\":\"preview_mismatch\"}",
         fakeNetwork.request.c_str());
     TEST_ASSERT_FALSE(manual_override.active);
 
@@ -341,7 +342,8 @@ void testManualOverrideApplyReplaceCancelAndExpire() {
         "\"expected_minute\":609}\n";
     loop();
     TEST_ASSERT_EQUAL_STRING(
-        "{\"v\":2,\"type\":\"override_ack\",\"result\":\"REJECTED\"}",
+        "{\"v\":2,\"type\":\"override_ack\",\"result\":\"REJECTED\","
+        "\"reason\":\"clock_changed\"}",
         fakeNetwork.request.c_str());
     TEST_ASSERT_EQUAL_INT(OverrideMode::force_off, manual_override.mode);
 
@@ -352,7 +354,8 @@ void testManualOverrideApplyReplaceCancelAndExpire() {
         "\"expected_minute\":610}\n";
     loop();
     TEST_ASSERT_EQUAL_STRING(
-        "{\"v\":2,\"type\":\"override_ack\",\"result\":\"REJECTED\"}",
+        "{\"v\":2,\"type\":\"override_ack\",\"result\":\"REJECTED\","
+        "\"reason\":\"invalid_request\"}",
         fakeNetwork.request.c_str());
     TEST_ASSERT_EQUAL_INT(OverrideMode::force_off, manual_override.mode);
 
@@ -463,7 +466,8 @@ void testScheduleEditCopyAndRejectAreAcknowledgedEndToEnd() {
         "\"periods\":[[\"10:00\",\"10:00\"]]}\n";
     loop();
     TEST_ASSERT_EQUAL_STRING(
-        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"REJECTED\"}",
+        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"REJECTED\","
+        "\"reason\":\"invalid_schedule\"}",
         fakeNetwork.request.c_str());
     TEST_ASSERT_EQUAL_UINT8(2, retained_schedule.weekdays[1].period_count);
     TEST_ASSERT_EQUAL_UINT16(
@@ -477,6 +481,64 @@ void testScheduleEditCopyAndRejectAreAcknowledgedEndToEnd() {
     ScheduleState recovered;
     TEST_ASSERT_TRUE(recoverRetainedSchedule(retained_slots, recovered));
     TEST_ASSERT_EQUAL_UINT8(2, recovered.weekdays[3].period_count);
+}
+
+void testScheduleChangeCancelsOverrideOnlyAfterPersistentChange() {
+    resetOptaState();
+    retained_slots[0] =
+        makeRetainedScheduleSlot(1, scheduleWithPeriod(1, 600, 700));
+    setup();
+    fakeNetwork.incoming_client = true;
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"confirm_time\",\"year\":2026,"
+        "\"month\":12,\"day\":28,\"weekday\":1,\"minute\":610}\n";
+    loop();
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"manual_override\",\"mode\":\"OFF\","
+        "\"kind\":\"DURATION\",\"minutes\":5,\"expected_year\":2026,"
+        "\"expected_month\":12,\"expected_day\":28,"
+        "\"expected_minute\":610}\n";
+    loop();
+    TEST_ASSERT_TRUE(manual_override.active);
+    const uint32_t retained_checksum = retained_slots[0].checksum;
+
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"schedule_edit\",\"weekday\":1,"
+        "\"periods\":[[\"10:00\",\"11:40\"]]}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"APPLIED\"}",
+        fakeNetwork.request.c_str());
+    TEST_ASSERT_TRUE(manual_override.active);
+    TEST_ASSERT_EQUAL_UINT32(retained_checksum, retained_slots[0].checksum);
+    TEST_ASSERT_EQUAL_UINT8(0, retained_slots[1].occupied);
+
+    retained_clock_storage_ready = false;
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"schedule_edit\",\"weekday\":1,"
+        "\"periods\":[[\"10:20\",\"11:40\"]]}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"REJECTED\","
+        "\"reason\":\"storage_unavailable\"}",
+        fakeNetwork.request.c_str());
+    TEST_ASSERT_TRUE(manual_override.active);
+    TEST_ASSERT_EQUAL_UINT16(
+        600, retained_schedule.weekdays[1].periods[0].start_minute);
+    TEST_ASSERT_EQUAL_UINT32(retained_checksum, retained_slots[0].checksum);
+
+    retained_clock_storage_ready = true;
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"schedule_edit\",\"weekday\":1,"
+        "\"periods\":[[\"10:20\",\"11:40\"]]}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"APPLIED\"}",
+        fakeNetwork.request.c_str());
+    TEST_ASSERT_FALSE(manual_override.active);
+    TEST_ASSERT_EQUAL_UINT16(
+        620, retained_schedule.weekdays[1].periods[0].start_minute);
+    TEST_ASSERT_EQUAL_INT(RelayCommand::off, opta_relay_command);
 }
 
 void testScheduleReadReportsAcceptedDataWithoutChangingIt() {
@@ -634,6 +696,7 @@ int main() {
     RUN_TEST(testManualOverrideApplyReplaceCancelAndExpire);
     RUN_TEST(testManualOverrideIsDiscardedByRestart);
     RUN_TEST(testScheduleEditCopyAndRejectAreAcknowledgedEndToEnd);
+    RUN_TEST(testScheduleChangeCancelsOverrideOnlyAfterPersistentChange);
     RUN_TEST(testScheduleReadReportsAcceptedDataWithoutChangingIt);
     RUN_TEST(testUiResponsesCarryRequestIdentityWithoutChangingSerialResponses);
     RUN_TEST(testLegacyRetainedScheduleMigratesWithoutChangingItsMeaning);

@@ -71,6 +71,31 @@ uint16_t adjustMinute(uint16_t value, int amount, uint16_t maximum) {
         adjusted < 0 ? 0 : adjusted > maximum ? maximum : adjusted);
 }
 
+const char* rejectionMessage(RequestRejectionReason reason) {
+    switch (reason) {
+        case RequestRejectionReason::invalid_request:
+            return "Rejected: invalid request.";
+        case RequestRejectionReason::invalid_schedule:
+            return "Rejected: invalid schedule.";
+        case RequestRejectionReason::too_many_periods:
+            return "Rejected: too many periods.";
+        case RequestRejectionReason::invalid_targets:
+            return "Rejected: invalid copy targets.";
+        case RequestRejectionReason::storage_unavailable:
+            return "Rejected: schedule storage unavailable.";
+        case RequestRejectionReason::clock_changed:
+            return "Rejected: clock changed; review and retry.";
+        case RequestRejectionReason::override_unavailable:
+            return "Rejected: schedule or clock unavailable.";
+        case RequestRejectionReason::preview_mismatch:
+            return "Rejected: preview no longer matches.";
+        case RequestRejectionReason::invalid_override:
+            return "Rejected: invalid override.";
+        default:
+            return "Rejected. Accepted state is unchanged.";
+    }
+}
+
 }
 
 TouchUi::TouchUi(SendRequest send)
@@ -168,8 +193,15 @@ bool TouchUi::send(const char* payload, Pending kind) {
     }
     pending_ = kind;
     sent_ms_ = now_ms_;
-    message(result == SendResult::sent
-        ? "Waiting for Opta..." : "Send failed. Result unconfirmed.");
+    if (result != SendResult::sent) {
+        message("Send failed. Result unconfirmed.");
+    } else if (kind == Pending::save || kind == Pending::copy ||
+               kind == Pending::clock || kind == Pending::override ||
+               kind == Pending::cancel_override) {
+        message("Applying...");
+    } else {
+        message("Waiting for Opta...");
+    }
     return true;
 }
 
@@ -341,12 +373,14 @@ void TouchUi::response(uint32_t id, const char* frame, uint16_t length) {
     if (id == late_id_) {
         ScheduleRequestResult schedule_result = ScheduleRequestResult::unconfirmed;
         ClockCorrectionStatus clock_result = ClockCorrectionStatus::unconfirmed;
+        RequestRejectionReason rejection = RequestRejectionReason::unknown;
         if ((late_kind_ == Pending::save || late_kind_ == Pending::copy) &&
-            parseScheduleRequestAckV2(frame, length, schedule_result)) {
+            parseScheduleRequestAckV2(
+                frame, length, schedule_result, &rejection)) {
             invalidateSchedule();
             message(schedule_result == ScheduleRequestResult::applied
                 ? "Earlier request applied. Read the schedule again."
-                : "Earlier request rejected. Read the schedule again.");
+                : rejectionMessage(rejection));
             late_id_ = 0;
         } else if (late_kind_ == Pending::clock &&
                    parseClockCorrectionResponseV2(frame, length, clock_result)) {
@@ -359,10 +393,11 @@ void TouchUi::response(uint32_t id, const char* frame, uint16_t length) {
             late_id_ = 0;
         } else if ((late_kind_ == Pending::override ||
                     late_kind_ == Pending::cancel_override) &&
-                   parseManualOverrideAckV2(frame, length, schedule_result)) {
+                   parseManualOverrideAckV2(
+                       frame, length, schedule_result, &rejection)) {
             message(schedule_result == ScheduleRequestResult::applied
                 ? "Earlier override request applied."
-                : "Earlier override request rejected.");
+                : rejectionMessage(rejection));
             late_id_ = 0;
         }
         return;
@@ -394,12 +429,14 @@ void TouchUi::response(uint32_t id, const char* frame, uint16_t length) {
     }
     ScheduleRequestResult schedule_result = ScheduleRequestResult::unconfirmed;
     ClockCorrectionStatus clock_result = ClockCorrectionStatus::unconfirmed;
+    RequestRejectionReason rejection = RequestRejectionReason::unknown;
     if ((completed == Pending::save || completed == Pending::copy) &&
-        parseScheduleRequestAckV2(frame, length, schedule_result)) {
+        parseScheduleRequestAckV2(
+            frame, length, schedule_result, &rejection)) {
         openDay(weekday_);
         message(schedule_result == ScheduleRequestResult::applied
             ? "Applied. Refreshing schedule."
-            : "Rejected. Refreshing schedule.");
+            : rejectionMessage(rejection));
     } else if (completed == Pending::clock &&
                parseClockCorrectionResponseV2(frame, length, clock_result)) {
         message(clock_result == ClockCorrectionStatus::applied
@@ -424,13 +461,14 @@ void TouchUi::response(uint32_t id, const char* frame, uint16_t length) {
         }
     } else if ((completed == Pending::override ||
                 completed == Pending::cancel_override) &&
-               parseManualOverrideAckV2(frame, length, schedule_result)) {
+               parseManualOverrideAckV2(
+                   frame, length, schedule_result, &rejection)) {
         page_ = Page::home;
         message(schedule_result == ScheduleRequestResult::applied
             ? completed == Pending::override
                   ? "Manual override applied."
                   : "Manual override cancelled."
-            : "Rejected. The active override is unchanged.");
+            : rejectionMessage(rejection));
     } else {
         message("Invalid reply. Result is unconfirmed.");
     }

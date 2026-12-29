@@ -191,6 +191,24 @@ void sendResponse(const char* response) {
     status_client.println(wrapped);
 }
 
+void sendRequestAck(
+    const char* type,
+    bool applied,
+    RequestRejectionReason reason) {
+    char response[128];
+    if (applied) {
+        snprintf(response, sizeof(response),
+                 "{\"v\":2,\"type\":\"%s\",\"result\":\"APPLIED\"}",
+                 type);
+    } else {
+        snprintf(response, sizeof(response),
+                 "{\"v\":2,\"type\":\"%s\",\"result\":\"REJECTED\","
+                 "\"reason\":\"%s\"}",
+                 type, requestRejectionReasonToken(reason));
+    }
+    sendResponse(response);
+}
+
 bool parseScheduleRead(
     const char* frame,
     size_t length,
@@ -909,17 +927,26 @@ bool resolveManualOverrideEnd(
         ClockTrustStatus::trusted;
 }
 
-bool applyManualOverride(const ManualOverrideRequest& request) {
-    if (!clock_confirmed ||
-        !sameLocalMinute(request.expected_clock, confirmed_clock) ||
-        !manualOverrideAvailable()) {
+bool applyManualOverride(
+    const ManualOverrideRequest& request,
+    RequestRejectionReason& reason) {
+    if (!clock_confirmed || !manualOverrideAvailable()) {
+        reason = RequestRejectionReason::override_unavailable;
+        return false;
+    }
+    if (!sameLocalMinute(request.expected_clock, confirmed_clock)) {
+        reason = RequestRejectionReason::clock_changed;
         return false;
     }
 
     CalendarClock end = {};
-    if (!resolveManualOverrideEnd(request, end) ||
-        (request.has_expected_end &&
-         !sameLocalMinute(request.expected_end, end))) {
+    if (!resolveManualOverrideEnd(request, end)) {
+        reason = RequestRejectionReason::invalid_override;
+        return false;
+    }
+    if (request.has_expected_end &&
+        !sameLocalMinute(request.expected_end, end)) {
+        reason = RequestRejectionReason::preview_mismatch;
         return false;
     }
     ManualOverrideState candidate = manual_override;
@@ -933,12 +960,27 @@ bool applyManualOverride(const ManualOverrideRequest& request) {
                     confirmed_clock)
               : false;
     if (!accepted) {
+        reason = RequestRejectionReason::invalid_override;
         return false;
     }
     candidate.end = end;
+    refreshManualOverride(candidate, millis(), confirmed_clock);
+    const Decision decision = evaluate({
+        retained_schedule.configured == 1,
+        retained_schedule,
+        {ClockStatus::valid, confirmed_clock.weekday,
+         confirmed_clock.minute_of_day},
+        candidate.active ? candidate.mode : OverrideMode::none
+    });
+    if (decision.status != DecisionStatus::ready) {
+        reason = RequestRejectionReason::override_unavailable;
+        return false;
+    }
     manual_override = candidate;
-    reevaluateConfirmedClock();
-    return opta_recovery_fault == RecoveryFaultStatus::none;
+    opta_relay_command = decision.command;
+    opta_recovery_fault = RecoveryFaultStatus::none;
+    reason = RequestRejectionReason::none;
+    return true;
 }
 
 void cancelManualOverride() {
@@ -981,43 +1023,83 @@ void refreshClockFromRtc() {
     reevaluateConfirmedClock();
 }
 
-bool persistAndApplySchedule(const ScheduleState& candidate);
+bool persistAndApplySchedule(
+    const ScheduleState& candidate,
+    RequestRejectionReason& reason);
 
-bool applyScheduleEdit(const ScheduleRequest& request, bool too_many_periods) {
+bool sameSchedule(const ScheduleState& left, const ScheduleState& right) {
+    if (left.configured != right.configured) {
+        return false;
+    }
+    for (uint8_t weekday = 0; weekday < 7; ++weekday) {
+        const ScheduleDay& left_day = left.weekdays[weekday];
+        const ScheduleDay& right_day = right.weekdays[weekday];
+        if (left_day.period_count != right_day.period_count) {
+            return false;
+        }
+        for (uint8_t index = 0; index < left_day.period_count; ++index) {
+            if (left_day.periods[index].start_minute !=
+                    right_day.periods[index].start_minute ||
+                left_day.periods[index].end_minute !=
+                    right_day.periods[index].end_minute) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool applyScheduleEdit(
+    const ScheduleRequest& request,
+    bool too_many_periods,
+    RequestRejectionReason& reason) {
     if (too_many_periods) {
+        reason = RequestRejectionReason::too_many_periods;
         return false;
     }
     ScheduleState candidate = retained_schedule;
     if (submitScheduleRequest(candidate, request) !=
         ScheduleRequestStatus::accepted) {
+        reason = RequestRejectionReason::invalid_schedule;
         return false;
     }
-    return persistAndApplySchedule(candidate);
+    return persistAndApplySchedule(candidate, reason);
 }
 
 bool applyScheduleCopy(
     uint8_t source_weekday,
     const uint8_t target_weekdays[7],
-    uint8_t target_count) {
+    uint8_t target_count,
+    RequestRejectionReason& reason) {
     ScheduleState candidate = retained_schedule;
     if (copyScheduleWeekdays(
             candidate,
             source_weekday,
             target_weekdays,
             target_count) != ScheduleRequestStatus::accepted) {
+        reason = RequestRejectionReason::invalid_targets;
         return false;
     }
-    return persistAndApplySchedule(candidate);
+    return persistAndApplySchedule(candidate, reason);
 }
 
-bool persistAndApplySchedule(const ScheduleState& candidate) {
+bool persistAndApplySchedule(
+    const ScheduleState& candidate,
+    RequestRejectionReason& reason) {
+    if (sameSchedule(candidate, retained_schedule)) {
+        reason = RequestRejectionReason::none;
+        return true;
+    }
     if (!persistRetainedSchedule(candidate)) {
+        reason = RequestRejectionReason::storage_unavailable;
         return false;
     }
     retained_schedule = candidate;
+    manual_override = {};
     if (clock_confirmed) {
         reevaluateConfirmedClock();
     }
+    reason = RequestRejectionReason::none;
     return true;
 }
 
@@ -1219,40 +1301,38 @@ void loop() {
                 } else if (strstr(request.c_str(), "\"schedule_edit\"") != nullptr) {
                     ScheduleRequest edit = {};
                     bool too_many_periods = false;
+                    RequestRejectionReason reason =
+                        RequestRejectionReason::invalid_request;
                     const bool parsed = parseScheduleEdit(
                         request.c_str(), request.length(), edit,
                         too_many_periods);
                     const bool applied = parsed &&
-                        applyScheduleEdit(edit, too_many_periods);
-                    sendResponse(
-                        applied
-                            ? "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"APPLIED\"}"
-                            : "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"REJECTED\"}");
+                        applyScheduleEdit(edit, too_many_periods, reason);
+                    sendRequestAck("schedule_ack", applied, reason);
                 } else if (strstr(request.c_str(), "\"schedule_copy\"") != nullptr) {
                     uint8_t source_weekday = 0;
                     uint8_t target_weekdays[7] = {};
                     uint8_t target_count = 0;
+                    RequestRejectionReason reason =
+                        RequestRejectionReason::invalid_request;
                     const bool parsed = parseScheduleCopy(
                         request.c_str(), request.length(), source_weekday,
                         target_weekdays, target_count);
                     const bool applied = parsed &&
                         applyScheduleCopy(
-                            source_weekday, target_weekdays, target_count);
-                    sendResponse(
-                        applied
-                            ? "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"APPLIED\"}"
-                            : "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"REJECTED\"}");
+                            source_weekday, target_weekdays, target_count,
+                            reason);
+                    sendRequestAck("schedule_ack", applied, reason);
                 } else if (strstr(request.c_str(), "\"manual_override\"") != nullptr) {
                     ManualOverrideRequest override_request = {};
+                    RequestRejectionReason reason =
+                        RequestRejectionReason::invalid_request;
                     const bool applied =
                         parseManualOverrideRequest(
                             request.c_str(), request.length(),
                             "manual_override", override_request) &&
-                        applyManualOverride(override_request);
-                    sendResponse(
-                        applied
-                            ? "{\"v\":2,\"type\":\"override_ack\",\"result\":\"APPLIED\"}"
-                            : "{\"v\":2,\"type\":\"override_ack\",\"result\":\"REJECTED\"}");
+                        applyManualOverride(override_request, reason);
+                    sendRequestAck("override_ack", applied, reason);
                 } else if (strstr(request.c_str(), "\"preview_override\"") != nullptr) {
                     ManualOverrideRequest override_request = {};
                     CalendarClock end = {};
@@ -1287,10 +1367,10 @@ void loop() {
                     if (parsed) {
                         cancelManualOverride();
                     }
-                    sendResponse(
-                        parsed
-                            ? "{\"v\":2,\"type\":\"override_ack\",\"result\":\"APPLIED\"}"
-                            : "{\"v\":2,\"type\":\"override_ack\",\"result\":\"REJECTED\"}");
+                    sendRequestAck(
+                        "override_ack", parsed,
+                        parsed ? RequestRejectionReason::none
+                               : RequestRejectionReason::invalid_request);
                 } else {
                     unsigned int year = 0;
                     unsigned int month = 0;

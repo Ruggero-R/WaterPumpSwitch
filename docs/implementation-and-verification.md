@@ -293,6 +293,14 @@ command, then acknowledges `APPLIED`. Invalid or failed writes receive
 cover schedule membership, overlap boundaries, deduplication, edits, copies,
 retained checksums and both sketch protocol paths.
 
+An accepted schedule that differs from the current schedule cancels an active
+manual override after the retained write succeeds. A no-op edit or copy
+preserves the override, and a rejected edit leaves both accepted states
+unchanged. GIGA touchscreen mutations show `Applying` until acknowledgement;
+rejections include a concise reason. If the connection drops before an
+acknowledgement, the result is unconfirmed and the owner must read accepted
+state before retrying.
+
 The two schedule slots occupy separate Opta flash erase sectors. An accepted
 replacement is written and verified in the inactive sector while the previous
 valid slot remains intact. The retained clock uses a third sector; legacy clock
