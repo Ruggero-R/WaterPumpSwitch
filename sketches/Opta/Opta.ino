@@ -36,6 +36,9 @@ bool retained_clock_storage_ready = true;
 ManualOverrideState manual_override = {};
 MaintenanceBypassStatus opta_bypass_status =
     MaintenanceBypassStatus::none;
+bool opta_bypass_button_pressed = false;
+uint32_t opta_bypass_press_started_ms = 0;
+bool opta_bypass_long_press_active = false;
 bool schedule_migrated_from_legacy = false;
 ScheduleState migrated_legacy_schedule;
 uint32_t migrated_legacy_sequence = 0;
@@ -1123,6 +1126,9 @@ void setup() {
     Serial.begin(115200);
     manual_override = {};
 #ifdef ARDUINO
+    pinMode(BTN_USER, INPUT_PULLUP);
+#endif
+#ifdef ARDUINO
     loadRetainedClock();
     loadRetainedScheduleSlots();
 #endif
@@ -1148,7 +1154,32 @@ void setup() {
     status_server.begin();
 }
 
+void refreshMaintenanceBypassButton(bool pressed, uint32_t now_ms) {
+    if (pressed && !opta_bypass_button_pressed) {
+        opta_bypass_press_started_ms = now_ms;
+        opta_bypass_long_press_active = false;
+    }
+    if (pressed &&
+        !opta_bypass_long_press_active &&
+        now_ms - opta_bypass_press_started_ms >= 5000) {
+        opta_bypass_status = MaintenanceBypassStatus::active;
+        opta_bypass_long_press_active = true;
+    }
+    if (!pressed &&
+        opta_bypass_button_pressed &&
+        opta_bypass_long_press_active &&
+        opta_bypass_status == MaintenanceBypassStatus::active) {
+        opta_bypass_status =
+            MaintenanceBypassStatus::removal_pending_ack;
+    }
+    opta_bypass_button_pressed = pressed;
+}
+
 void loop() {
+#ifdef ARDUINO
+    refreshMaintenanceBypassButton(
+        digitalRead(BTN_USER) == LOW, millis());
+#endif
     refreshClockFromRtc();
     if (!status_client.connected()) {
         status_client = status_server.accept();

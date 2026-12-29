@@ -49,6 +49,9 @@ physical feedback interface. Physical removal changes the state to
 removal-pending, and only an explicit GIGA acknowledgement resumes normal
 control. This prototype does not establish the physical feedback interface or
 claim electrical commissioning.
+For bench hardware testing only, hold the Opta **USER** button for five seconds
+to activate bypass feedback. Release it to enter removal-pending state; normal
+control resumes only after GIGA acknowledgement.
 
 ## Serial console
 
@@ -278,6 +281,16 @@ With both boards running, the GIGA serial monitor reports
 returns to `Live` after a valid response. Reconnection time can exceed the
 five-second maximum backoff because Wi-Fi and TCP connection attempts also
 take time.
+
+### Maintenance-bypass hardware smoke test
+
+With both boards uploaded and connected, hold the Opta **USER** button for at
+least five seconds to activate the bench bypass state. The GIGA should show
+`Maintenance bypass: Active` and `MAINTENANCE BYPASS` in the home detail view.
+Release the USER button to enter removal-pending; the GIGA should show
+`BYPASS REMOVED - ACKNOWLEDGE` and offer **ACK REMOVAL**. Tap **ACK REMOVAL**
+to resume normal schedule control. The GIGA serial status should report
+`Maintenance bypass: None` after acknowledgement.
 
 Use the baud rate expected by the firmware; serial output requires a sketch
 that initializes and writes to the serial interface. Stop the monitor before

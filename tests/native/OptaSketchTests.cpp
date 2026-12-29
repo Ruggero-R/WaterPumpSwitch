@@ -83,6 +83,10 @@ void resetOptaState() {
     migrated_legacy_sequence = 0;
     opta_relay_command = RelayCommand::off;
     opta_recovery_fault = RecoveryFaultStatus::persisted_state_unavailable;
+    opta_bypass_button_pressed = false;
+    opta_bypass_press_started_ms = 0;
+    opta_bypass_long_press_active = false;
+    opta_bypass_status = MaintenanceBypassStatus::none;
     request_length = 0;
     request_overflow = false;
 }
@@ -654,6 +658,22 @@ void testLegacyRetainedScheduleMigratesWithoutChangingItsMeaning() {
     TEST_ASSERT_FALSE(migrateLegacyScheduleSlots(old_slots, migrated));
 }
 
+void testUserButtonLongPressActivatesAndReleasePendingAcknowledgement() {
+    resetOptaState();
+    refreshMaintenanceBypassButton(true, 100);
+    TEST_ASSERT_EQUAL_INT(
+        MaintenanceBypassStatus::none, opta_bypass_status);
+    refreshMaintenanceBypassButton(true, 5099);
+    TEST_ASSERT_EQUAL_INT(
+        MaintenanceBypassStatus::none, opta_bypass_status);
+    refreshMaintenanceBypassButton(true, 5100);
+    TEST_ASSERT_EQUAL_INT(
+        MaintenanceBypassStatus::active, opta_bypass_status);
+    refreshMaintenanceBypassButton(false, 5200);
+    TEST_ASSERT_EQUAL_INT(
+        MaintenanceBypassStatus::removal_pending_ack, opta_bypass_status);
+}
+
 void testMaintenanceBypassRequiresRemovalAcknowledgement() {
     resetOptaState();
     retained_slots[0] =
@@ -736,6 +756,7 @@ int main() {
     RUN_TEST(testScheduleReadReportsAcceptedDataWithoutChangingIt);
     RUN_TEST(testUiResponsesCarryRequestIdentityWithoutChangingSerialResponses);
     RUN_TEST(testLegacyRetainedScheduleMigratesWithoutChangingItsMeaning);
+    RUN_TEST(testUserButtonLongPressActivatesAndReleasePendingAcknowledgement);
     RUN_TEST(testMaintenanceBypassRequiresRemovalAcknowledgement);
     RUN_TEST(testScheduleReplacementPreparesInactiveSlotAndPreservesLegacyCopy);
     return UNITY_END();
