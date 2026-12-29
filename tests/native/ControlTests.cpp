@@ -640,6 +640,8 @@ void testEndTimeOverrideUsesNextWallClockOccurrenceAndExpiresAtCrossing() {
     TEST_ASSERT_TRUE(setEndTimeOverride(
         state, OverrideMode::force_on, 90,
         {2026, 11, 1, 0, 89}));
+    TEST_ASSERT_EQUAL_UINT8(1, state.end.day);
+    TEST_ASSERT_EQUAL_UINT16(90, state.end.minute_of_day);
     TEST_ASSERT_FALSE(refreshManualOverride(
         state, 0, {2026, 11, 1, 0, 60}));
     TEST_ASSERT_FALSE(refreshManualOverride(
@@ -650,6 +652,8 @@ void testEndTimeOverrideUsesNextWallClockOccurrenceAndExpiresAtCrossing() {
     TEST_ASSERT_TRUE(setEndTimeOverride(
         state, OverrideMode::force_off, 150,
         {2026, 3, 8, 0, 110}));
+    TEST_ASSERT_EQUAL_UINT8(8, state.end.day);
+    TEST_ASSERT_EQUAL_UINT16(150, state.end.minute_of_day);
     TEST_ASSERT_TRUE(refreshManualOverride(
         state, 0, {2026, 3, 8, 0, 180}));
 }

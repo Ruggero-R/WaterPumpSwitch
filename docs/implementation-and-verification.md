@@ -330,10 +330,12 @@ The GIGA touchscreen submits a temporary ON or OFF override only after the
 owner reviews the resolved local end and confirms. Replacing an active
 override requires confirmation; cancellation clears it and reevaluates the
 weekly schedule. Duration overrides expire from the Opta's monotonic elapsed
-clock. End-time overrides compare local calendar time and expire at the first
-observed local time at or beyond the selected end, including after a skipped
-time. Overrides are volatile and are never included in retained schedule or
-clock records.
+clock. End-time previews retain the selected local wall-clock minute, even if
+a clock correction later skips over it. The override expires at the first
+observed local time at or beyond that target. During a repeated hour, the
+first occurrence expires the override. The Opta does not use time-zone rules
+to normalize previews or distinguish repeated occurrences. Overrides are
+volatile and are never included in retained schedule or clock records.
 
 Native tests cover duration limits and elapsed-time rollover, local end-time
 resolution and expiry, stale or invalid request rejection, active replacement
