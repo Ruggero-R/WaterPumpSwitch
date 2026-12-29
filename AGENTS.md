@@ -16,3 +16,7 @@ Single-context: read the root `GLOSSARY.md` and relevant ADRs in `docs/adr/`. Se
 
 - Prefer Conventional Commit-style subjects, such as `fix: handle schedule rollover` or `docs: clarify setup`; scopes are optional.
 - When a commit addresses an issue, put its reference on the final line of the commit message, for example `Refs #123`. Do not add the copilot trailer.
+
+## Code conventions
+
+- Use ponytail skill when writing code

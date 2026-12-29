@@ -111,6 +111,7 @@ TouchUi::TouchUi(SendRequest send)
       override_preview_{}, day_{}, period_{}, clock_{2026, 1, 1, 4, 720},
       status_(), snapshot_{RelayCommand::off, RecoveryFaultStatus::none,
           PumpOperationConfirmation::unconfirmed, ClockDisplayStatus::untrusted,
+          MaintenanceBypassStatus::none,
           {false, {0, 0, 0, 0, 0}, RelayCommand::off}}, message_{} {}
 
 void TouchUi::begin() {
@@ -135,6 +136,7 @@ void TouchUi::setStatus(const GigaStatusState& status, const StatusSnapshot& sna
     if (status_.status != status.status ||
         status_.has_acknowledged_status != status.has_acknowledged_status ||
         status_.relay_command != status.relay_command ||
+        snapshot_.bypass_status != snapshot.bypass_status ||
         snapshot_.fault != snapshot.fault ||
         snapshot_.pump_operation != snapshot.pump_operation ||
         snapshot_.clock_status != snapshot.clock_status ||
@@ -290,6 +292,10 @@ void TouchUi::sendOverride() {
 }
 
 void TouchUi::sendOverrideRequest(bool preview) {
+    if (snapshot_.bypass_status != MaintenanceBypassStatus::none) {
+        message("Maintenance bypass blocks override control.");
+        return;
+    }
     if (status_.status != CommunicationStatus::live ||
         snapshot_.fault != RecoveryFaultStatus::none ||
         snapshot_.clock_status != ClockDisplayStatus::trusted ||
@@ -369,6 +375,11 @@ void TouchUi::sendCancelOverride() {
          Pending::cancel_override);
 }
 
+void TouchUi::sendAcknowledgeBypass() {
+    send("{\"v\":2,\"type\":\"acknowledge_bypass\"}",
+         Pending::acknowledge_bypass);
+}
+
 void TouchUi::response(uint32_t id, const char* frame, uint16_t length) {
     if (id == late_id_) {
         ScheduleRequestResult schedule_result = ScheduleRequestResult::unconfirmed;
@@ -398,6 +409,11 @@ void TouchUi::response(uint32_t id, const char* frame, uint16_t length) {
             message(schedule_result == ScheduleRequestResult::applied
                 ? "Earlier override request applied."
                 : rejectionMessage(rejection));
+            late_id_ = 0;
+        } else if (late_kind_ == Pending::acknowledge_bypass &&
+                   strstr(frame, "\"type\":\"bypass_ack\"") != nullptr &&
+                   strstr(frame, "\"result\":\"APPLIED\"") != nullptr) {
+            message("Earlier bypass removal acknowledged.");
             late_id_ = 0;
         }
         return;
@@ -469,6 +485,10 @@ void TouchUi::response(uint32_t id, const char* frame, uint16_t length) {
                   ? "Manual override applied."
                   : "Manual override cancelled."
             : rejectionMessage(rejection));
+    } else if (completed == Pending::acknowledge_bypass &&
+               strstr(frame, "\"type\":\"bypass_ack\"") != nullptr &&
+               strstr(frame, "\"result\":\"APPLIED\"") != nullptr) {
+        message("Maintenance bypass removal acknowledged.");
     } else {
         message("Invalid reply. Result is unconfirmed.");
     }
@@ -519,9 +539,30 @@ void TouchUi::draw() {
     char line[128];
     if (page_ == Page::home) {
         text(display_, 28, 83, "Relay command", 2, muted);
-        const char* relay = !status_.has_acknowledged_status ? "UNKNOWN" :
+        const char* relay =
+            snapshot_.bypass_status != MaintenanceBypassStatus::none
+                ? "BYPASS"
+                : !status_.has_acknowledged_status ? "UNKNOWN" :
             status_.relay_command == RelayCommand::on ? "ON" : "OFF";
         text(display_, 28, 112, relay, 4);
+        if (snapshot_.bypass_status == MaintenanceBypassStatus::active) {
+            text(display_, 28, 83,
+                 "MAINTENANCE BYPASS", 2, warning);
+        } else if (snapshot_.bypass_status ==
+                   MaintenanceBypassStatus::removal_pending_ack) {
+            text(display_, 28, 83,
+                 "BYPASS REMOVED - ACKNOWLEDGE", 2, warning);
+        } else if (!status_.has_acknowledged_status ||
+                   status_.status == CommunicationStatus::unknown ||
+                   status_.status == CommunicationStatus::stale ||
+                   snapshot_.clock_status == ClockDisplayStatus::untrusted) {
+            text(display_, 28, 83,
+                 "UNKNOWN / INVALID STATUS", 2, warning);
+        } else if (snapshot_.fault != RecoveryFaultStatus::none) {
+            text(display_, 28, 83, "ACTIVE FAULT", 2, warning);
+        } else if (snapshot_.override_type != ManualOverrideType::none) {
+            text(display_, 28, 83, "ACTIVE OVERRIDE", 2, warning);
+        }
         text(display_, 28, 159, "Relay command does not confirm pump operation.", 2, muted);
         const char* pump = !status_.has_acknowledged_status ? "Unknown" :
             snapshot_.pump_operation ==
@@ -572,7 +613,11 @@ void TouchUi::draw() {
         }
         button(display_, 25, 389, 240, 56, "SCHEDULE");
         button(display_, 280, 389, 240, 56, "SET CLOCK");
-        button(display_, 535, 389, 240, 56, "OVERRIDE");
+        button(display_, 535, 389, 240, 56,
+               snapshot_.bypass_status ==
+                       MaintenanceBypassStatus::removal_pending_ack
+                   ? "ACK REMOVAL"
+                   : "OVERRIDE");
     } else if (page_ == Page::schedule) {
         text(display_, 24, 76, "Weekly schedule", 3);
         for (uint8_t i = 0; i < 7; ++i) {
@@ -742,11 +787,25 @@ void TouchUi::press(int x, int y) {
     redraw_ = true;
     if (page_ == Page::home) {
         if (inside(x, y, 25, 389, 240, 56)) {
+            if (snapshot_.bypass_status != MaintenanceBypassStatus::none) {
+                message("Maintenance bypass blocks schedule control.");
+                return;
+            }
             page_ = Page::schedule;
             openDay(weekday_);
         } else if (inside(x, y, 280, 389, 240, 56)) {
             page_ = Page::clock;
         } else if (inside(x, y, 535, 389, 240, 56)) {
+            if (snapshot_.bypass_status ==
+                MaintenanceBypassStatus::removal_pending_ack) {
+                sendAcknowledgeBypass();
+                return;
+            }
+            if (snapshot_.bypass_status ==
+                MaintenanceBypassStatus::active) {
+                message("Maintenance bypass blocks override control.");
+                return;
+            }
             if (status_.status != CommunicationStatus::live ||
                 snapshot_.fault != RecoveryFaultStatus::none ||
                 snapshot_.clock_status != ClockDisplayStatus::trusted ||

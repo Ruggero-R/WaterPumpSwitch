@@ -199,6 +199,31 @@ void testOverrideTakesPrecedenceOverSchedule() {
     TEST_ASSERT_EQUAL_INT(RelayCommand::on, evaluate(context).command);
 }
 
+void testMaintenanceBypassAndRemovalAcknowledgementProtectRelayCommand() {
+    ScheduleState schedule;
+    const ScheduleRequest request = onePeriod(2, 540, 600);
+    submitScheduleRequest(schedule, request);
+
+    DecisionContext context = {
+        true,
+        schedule,
+        {ClockStatus::valid, 2, 550},
+        OverrideMode::force_on,
+        MaintenanceBypassStatus::active,
+        RelayCommand::off
+    };
+    TEST_ASSERT_EQUAL_INT(RelayCommand::off, evaluate(context).command);
+
+    context.bypass_status = MaintenanceBypassStatus::removal_pending_ack;
+    context.override_mode = OverrideMode::force_off;
+    context.last_relay_command = RelayCommand::on;
+    TEST_ASSERT_EQUAL_INT(RelayCommand::on, evaluate(context).command);
+
+    context.bypass_status = MaintenanceBypassStatus::none;
+    context.clock.minute_of_day = 700;
+    TEST_ASSERT_EQUAL_INT(RelayCommand::off, evaluate(context).command);
+}
+
 void testUnavailableClockAndStateFailOffWithVisibleStatus() {
     DecisionContext context = {
         true,
@@ -602,6 +627,16 @@ void testStatusProtocolV2KeepsFaultAndPumpConfirmationDistinct() {
         ManualOverrideType::duration, status.override_type);
     TEST_ASSERT_EQUAL_INT(OverrideMode::force_on, status.override_mode);
     TEST_ASSERT_EQUAL_UINT16(660, status.override_end.minute_of_day);
+
+    const char with_bypass[] =
+        "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"NONE\","
+        "\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"TRUSTED\","
+        "\"next_present\":false,\"bypass_status\":\"ACTIVE\"}\n";
+    TEST_ASSERT_TRUE(parseStatusResponseV2(
+        with_bypass, sizeof(with_bypass) - 1, status));
+    TEST_ASSERT_EQUAL_INT(
+        MaintenanceBypassStatus::active,
+        status.bypass_status);
 }
 
 void testDurationOverrideExpiresByElapsedTimeAcrossRollover() {
@@ -724,6 +759,7 @@ int main() {
     RUN_TEST(testWeekdayEditAndCopyReplaceCompleteSetsOnly);
     RUN_TEST(testInvalidPeriodAndCapacityLeaveWeekdayUnchanged);
     RUN_TEST(testOverrideTakesPrecedenceOverSchedule);
+    RUN_TEST(testMaintenanceBypassAndRemovalAcknowledgementProtectRelayCommand);
     RUN_TEST(testUnavailableClockAndStateFailOffWithVisibleStatus);
     RUN_TEST(testControlRecoversWhenClockBecomesAvailable);
     RUN_TEST(testInvalidPersistedScheduleIsNotReportedAsReady);

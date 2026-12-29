@@ -44,6 +44,11 @@ when rejected. Duration expires by elapsed time, while an end-time override
 expires when the local clock reaches or passes its resolved end. Overrides
 are volatile and are discarded on Opta restart. The touchscreen and status
 output do not provide a maintenance bypass command.
+Maintenance-bypass state may be supplied only from a professionally approved
+physical feedback interface. Physical removal changes the state to
+removal-pending, and only an explicit GIGA acknowledgement resumes normal
+control. This prototype does not establish the physical feedback interface or
+claim electrical commissioning.
 
 ## Serial console
 

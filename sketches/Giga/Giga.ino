@@ -40,6 +40,7 @@ StatusSnapshot giga_status_snapshot = {
     RecoveryFaultStatus::none,
     PumpOperationConfirmation::unconfirmed,
     ClockDisplayStatus::untrusted,
+    MaintenanceBypassStatus::none,
     {false, {0, 0, 0, 0, 0}, RelayCommand::off}
 };
 GigaClockCorrectionState giga_clock_correction;
@@ -422,6 +423,7 @@ void loop() {
                     RecoveryFaultStatus::none,
                     PumpOperationConfirmation::unconfirmed,
                     ClockDisplayStatus::untrusted,
+                    MaintenanceBypassStatus::none,
                     {false, {0, 0, 0, 0, 0}, RelayCommand::off}
                 };
                 if (!response_overflow &&

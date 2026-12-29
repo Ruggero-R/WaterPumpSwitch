@@ -45,6 +45,7 @@ void live(
         water_pump::RelayCommand::off, fault,
         water_pump::PumpOperationConfirmation::unconfirmed,
         water_pump::ClockDisplayStatus::trusted,
+        water_pump::MaintenanceBypassStatus::none,
         {false, {0, 0, 0, 0, 0}, water_pump::RelayCommand::off}
     };
     snapshot.has_current_clock = true;
@@ -377,6 +378,7 @@ void testEndTimeOverridePreviewsNextOccurrenceAndCanBeCancelled() {
         {water_pump::RelayCommand::on, water_pump::RecoveryFaultStatus::none,
          water_pump::PumpOperationConfirmation::unconfirmed,
          water_pump::ClockDisplayStatus::trusted,
+         water_pump::MaintenanceBypassStatus::none,
          {false, {0, 0, 0, 0, 0}, water_pump::RelayCommand::off},
          true, {2026, 12, 28, 1, 600},
          water_pump::ManualOverrideType::end_time,
@@ -388,6 +390,73 @@ void testEndTimeOverridePreviewsNextOccurrenceAndCanBeCancelled() {
         "{\"v\":2,\"type\":\"cancel_override\"}", sent_frame.c_str());
     reply(ui, sent_id,
         "{\"v\":2,\"type\":\"override_ack\",\"result\":\"APPLIED\"}");
+}
+
+void testStaleStatusTakesPriorityOverNormalSchedule() {
+    TouchUi ui(sendRequest);
+    ui.begin();
+    live(ui);
+
+    water_pump::GigaStatusState state;
+    water_pump::acknowledgeGigaStatus(
+        state, water_pump::RelayCommand::off, test_now);
+    state.status = water_pump::CommunicationStatus::stale;
+    water_pump::StatusSnapshot snapshot = {
+        water_pump::RelayCommand::off,
+        water_pump::RecoveryFaultStatus::none,
+        water_pump::PumpOperationConfirmation::unconfirmed,
+        water_pump::ClockDisplayStatus::trusted,
+        water_pump::MaintenanceBypassStatus::none,
+        {false, {0, 0, 0, 0, 0}, water_pump::RelayCommand::off},
+        true, {2026, 12, 28, 1, 600},
+        water_pump::ManualOverrideType::none,
+        water_pump::OverrideMode::none,
+        {0, 0, 0, 0, 0}
+    };
+    ui.setStatus(state, snapshot);
+    fake_display_text.clear();
+    ui.tick(++test_now);
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fake_display_text.find("UNKNOWN / INVALID STATUS"));
+}
+
+void testMaintenanceBypassWarnsAndRequiresAckAfterRemoval() {
+    TouchUi ui(sendRequest);
+    ui.begin();
+    live(ui);
+
+    water_pump::GigaStatusState state;
+    water_pump::acknowledgeGigaStatus(
+        state, water_pump::RelayCommand::off, test_now);
+    water_pump::StatusSnapshot snapshot = {
+        water_pump::RelayCommand::off,
+        water_pump::RecoveryFaultStatus::invalid_clock,
+        water_pump::PumpOperationConfirmation::unconfirmed,
+        water_pump::ClockDisplayStatus::trusted,
+        water_pump::MaintenanceBypassStatus::active,
+        {false, {0, 0, 0, 0, 0}, water_pump::RelayCommand::off},
+        true, {2026, 12, 28, 1, 600},
+        water_pump::ManualOverrideType::duration,
+        water_pump::OverrideMode::force_on,
+        {2026, 12, 28, 1, 660}
+    };
+    ui.setStatus(state, snapshot);
+    ui.tick(++test_now);
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fake_display_text.find("MAINTENANCE BYPASS"));
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fake_display_text.find("BYPASS"));
+
+    snapshot.bypass_status =
+        water_pump::MaintenanceBypassStatus::removal_pending_ack;
+    ui.setStatus(state, snapshot);
+    tap(ui, 600, 410);
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"acknowledge_bypass\"}",
+        sent_frame.c_str());
 }
 
 void testDismissedReplacementDoesNotSendOrChangeOverride() {
@@ -420,6 +489,8 @@ int main() {
     RUN_TEST(testPartialSendRemainsUnconfirmedAndBlocksAnotherRequest);
     RUN_TEST(testDurationOverrideShowsPreviewAndRequiresConfirmation);
     RUN_TEST(testEndTimeOverridePreviewsNextOccurrenceAndCanBeCancelled);
+    RUN_TEST(testStaleStatusTakesPriorityOverNormalSchedule);
+    RUN_TEST(testMaintenanceBypassWarnsAndRequiresAckAfterRemoval);
     RUN_TEST(testDismissedReplacementDoesNotSendOrChangeOverride);
     return UNITY_END();
 }

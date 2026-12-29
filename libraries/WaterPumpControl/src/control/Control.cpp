@@ -215,6 +215,13 @@ ScheduleRequestStatus copyScheduleWeekdays(
 }
 
 Decision evaluate(const DecisionContext& context) {
+    if (context.bypass_status == MaintenanceBypassStatus::active ||
+        context.bypass_status ==
+            MaintenanceBypassStatus::removal_pending_ack) {
+        return makeDecision(DecisionStatus::ready,
+                            context.last_relay_command);
+    }
+
     if (!context.persisted_state_available) {
         return failOff(DecisionStatus::persisted_state_unavailable);
     }
@@ -415,11 +422,13 @@ bool parseStatusResponseV2(
     bool saw_override_month = false;
     bool saw_override_day = false;
     bool saw_override_minute = false;
+    bool saw_bypass_status = false;
     StatusSnapshot parsed = {
         RelayCommand::off,
         RecoveryFaultStatus::none,
         PumpOperationConfirmation::unconfirmed,
         ClockDisplayStatus::untrusted,
+        MaintenanceBypassStatus::none,
         {false, {0, 0, 0, 0, 0}, RelayCommand::off}
     };
     size_t position = 1;
@@ -617,6 +626,23 @@ bool parseStatusResponseV2(
                     return false;
                 }
                 saw_override_mode = true;
+            } else if (key == "bypass_status" ||
+                       key == "maintenance_bypass") {
+                if (saw_bypass_status) {
+                    return false;
+                }
+                if (value == "NONE") {
+                    parsed.bypass_status = MaintenanceBypassStatus::none;
+                } else if (value == "ACTIVE") {
+                    parsed.bypass_status = MaintenanceBypassStatus::active;
+                } else if (value == "REMOVAL_PENDING_ACK" ||
+                           value == "REMOVAL_PENDING") {
+                    parsed.bypass_status =
+                        MaintenanceBypassStatus::removal_pending_ack;
+                } else {
+                    return false;
+                }
+                saw_bypass_status = true;
             } else if (key == "relay_command") {
                 if (saw_relay || (value != "ON" && value != "OFF")) {
                     return false;
