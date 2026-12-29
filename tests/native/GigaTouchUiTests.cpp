@@ -126,7 +126,7 @@ void testStitchHomeSeparatesRelayCommandAndPumpConfirmation() {
     TEST_ASSERT_NOT_EQUAL(
         std::string::npos, fake_display_text.find("Pompa: non confermata"));
     TEST_ASSERT_NOT_EQUAL(
-        std::string::npos, fake_display_text.find("Forzatura"));
+        std::string::npos, fake_display_text.find("Manuale"));
     bool large_clock = false;
     for (const FakeDisplayText& item : fake_display_text_items) {
         if (item.value == "10:00" && item.size == 3 && item.x >= 528) {
@@ -471,7 +471,7 @@ void testDurationOverrideShowsPreviewAndRequiresConfirmation() {
         "{\"v\":2,\"type\":\"override_ack\",\"result\":\"APPLIED\"}");
     ui.tick(++test_now);
     TEST_ASSERT_NOT_EQUAL(
-        std::string::npos, fake_display_text.find("Forzatura applicata."));
+        std::string::npos, fake_display_text.find("Comando manuale applicato."));
     const uint16_t applied_color = fake_display_text_color;
     TEST_ASSERT_NOT_EQUAL(applying_color, applied_color);
 

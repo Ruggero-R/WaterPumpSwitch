@@ -223,7 +223,7 @@ const char* rejectionMessage(RequestRejectionReason reason) {
         case RequestRejectionReason::preview_mismatch:
             return "Rifiutato: anteprima non piu valida.";
         case RequestRejectionReason::invalid_override:
-            return "Rifiutato: forzatura non valida.";
+            return "Rifiutato: comando manuale non valido.";
         default:
             return "Rifiutato. Lo stato accettato non e cambiato.";
     }
@@ -427,7 +427,7 @@ void TouchUi::sendOverride() {
 
 void TouchUi::sendOverrideRequest(bool preview) {
     if (snapshot_.bypass_status != MaintenanceBypassStatus::none) {
-        message("Esclusione manutenzione: forzatura non disponibile.");
+        message("Esclusione manutenzione: comando manuale non disponibile.");
         return;
     }
     if (status_.status != CommunicationStatus::live ||
@@ -479,7 +479,7 @@ void TouchUi::sendOverrideRequest(bool preview) {
             preview ? "}" : "");
     }
     if (written < 0 || static_cast<size_t>(written) >= sizeof(frame)) {
-        message("Richiesta di forzatura troppo lunga.");
+        message("Richiesta manuale troppo lunga.");
         return;
     }
     if (!preview) {
@@ -492,13 +492,13 @@ void TouchUi::sendOverrideRequest(bool preview) {
             override_preview_.day, override_preview_.minute_of_day);
         if (appended < 0 ||
             static_cast<size_t>(appended) >= sizeof(frame) - used) {
-            message("Richiesta di forzatura troppo lunga.");
+            message("Richiesta manuale troppo lunga.");
             return;
         }
         written = static_cast<int>(used) + appended;
     }
     if (written < 0 || static_cast<size_t>(written) >= sizeof(frame)) {
-        message("Richiesta di forzatura troppo lunga.");
+        message("Richiesta manuale troppo lunga.");
         return;
     }
     send(frame, preview ? Pending::override_preview : Pending::override);
@@ -541,7 +541,7 @@ void TouchUi::response(uint32_t id, const char* frame, uint16_t length) {
                    parseManualOverrideAckV2(
                        frame, length, schedule_result, &rejection)) {
             message(schedule_result == ScheduleRequestResult::applied
-                ? "Richiesta di forzatura precedente applicata."
+                ? "Richiesta manuale precedente applicata."
                 : rejectionMessage(rejection));
             late_id_ = 0;
         } else if (late_kind_ == Pending::acknowledge_bypass &&
@@ -607,7 +607,7 @@ void TouchUi::response(uint32_t id, const char* frame, uint16_t length) {
             }
         } else {
             page_ = Page::override;
-            message("Risposta anteprima non valida. Forzatura invariata.");
+            message("Risposta anteprima non valida. Richiesta manuale invariata.");
         }
     } else if ((completed == Pending::override ||
                 completed == Pending::cancel_override) &&
@@ -616,8 +616,8 @@ void TouchUi::response(uint32_t id, const char* frame, uint16_t length) {
         page_ = Page::home;
         message(schedule_result == ScheduleRequestResult::applied
             ? completed == Pending::override
-                  ? "Forzatura applicata."
-                  : "Forzatura annullata."
+                  ? "Comando manuale applicato."
+                  : "Comando manuale annullato."
             : rejectionMessage(rejection));
     } else if (completed == Pending::acknowledge_bypass &&
                strstr(frame, "\"type\":\"bypass_ack\"") != nullptr &&
@@ -808,7 +808,7 @@ void TouchUi::draw() {
                  stale_status ? "Stato attuale ignoto" :
                  fault ? "Guasto: ultimo comando" :
                  snapshot_.override_type != ManualOverrideType::none
-                     ? "Forzatura attiva" : "Da fasce orarie",
+                     ? "Manuale attivo" : "Da fasce orarie",
                  2, ink);
             const bool pump_confirmed =
                 snapshot_.pump_operation ==
@@ -850,7 +850,7 @@ void TouchUi::draw() {
                 }
                 text(display_, 646, top + 72, line, 2, soft);
             }
-            text(display_, 362, lower + 16, "Forzatura", 2, soft);
+            text(display_, 362, lower + 16, "Manuale", 2, soft);
             if (!status_.has_acknowledged_status) {
                 text(display_, 362, lower + 56, "Sconosciuto", 3, ink);
             } else if (snapshot_.override_type == ManualOverrideType::none) {
@@ -872,7 +872,7 @@ void TouchUi::draw() {
         }
         button(display_, 12, 398, 250, 56, "Fasce orarie",
                !fault && !bypass, Icon::calendar);
-        button(display_, 275, 398, 250, 56, "Forzatura", false,
+        button(display_, 275, 398, 250, 56, "Manuale", false,
                Icon::adjust);
         button(display_, 538, 398, 250, 56, "Orologio", fault && !bypass,
                Icon::clock);
@@ -1001,7 +1001,7 @@ void TouchUi::draw() {
         card(display_, 30, 280, 736, 92, warning_container, warning);
         text(display_, 50, 302, "Sostituisce i giorni scelti e annulla", 2,
              on_warning_container);
-        text(display_, 50, 334, "l'eventuale forzatura attiva.", 2,
+        text(display_, 50, 334, "l'eventuale comando manuale attivo.", 2,
              on_warning_container);
         button(display_, 28, 398, 190, 56, "Annulla");
         snprintf(line, sizeof(line), "Sostituisci %u giorni", selected_days);
@@ -1059,7 +1059,7 @@ void TouchUi::draw() {
     } else if (page_ == Page::override) {
         const bool active =
             snapshot_.override_type != ManualOverrideType::none;
-        header("Forzatura", active ? 572 : 788);
+        header("Manuale", active ? 572 : 788);
         if (active) {
             button(display_, 588, 8, 200, 48, "Annulla attiva", false,
                    Icon::none, warning);
@@ -1104,11 +1104,11 @@ void TouchUi::draw() {
         text(display_, 500, 350, "riavvio Opta", 2, muted);
         button(display_, 500, 398, 288, 56,
                override_mode_ == OverrideMode::force_on
-                   ? "Invia forzatura ON" : "Invia forzatura OFF", true);
+                   ? "Invia comando ON" : "Invia comando OFF", true);
     } else if (page_ == Page::confirm_override) {
         const bool active =
             snapshot_.override_type != ManualOverrideType::none;
-        header(active ? "Forzatura gia' attiva" : "Conferma forzatura",
+        header(active ? "Manuale gia' attivo" : "Conferma comando manuale",
                active ? 672 : 788);
         if (active) {
             chip(display_, 788, "Attiva", warning_container,
@@ -1136,7 +1136,7 @@ void TouchUi::draw() {
             button(display_, 32, 316, 336, 56, "Annulla attiva", false,
                    Icon::none, warning);
         } else {
-            text(display_, 32, 140, "Nessuna forzatura", 2, text_color);
+            text(display_, 32, 140, "Nessun comando manuale", 2, text_color);
             text(display_, 32, 170, "Segue fasce orarie", 2, muted);
         }
         text(display_, 432, 92, "Nuova richiesta", 2, primary);
@@ -1160,7 +1160,7 @@ void TouchUi::draw() {
         text(display_, 432, 350, "Si azzera al riavvio", 2, warning);
         button(display_, 28, 398, 190, 56, "Annulla");
         button(display_, 500, 398, 288, 56,
-               active ? "Sostituisci" : "Conferma forzatura", true);
+               active ? "Sostituisci" : "Conferma comando manuale", true);
     } else if (page_ == Page::confirm_initialize) {
         header("Fasce non leggibili", 572);
         chip(display_, 788, "Dati non validi", error_container,
@@ -1192,7 +1192,7 @@ void TouchUi::draw() {
             text(display_, 40, 174,
                  "Tutte le fasce del giorno saranno sostituite.", 2, muted);
             text(display_, 40, 220,
-                 "La modifica annulla l'eventuale forzatura attiva.", 2,
+                 "Annulla il manuale attivo.", 2,
                  warning);
         } else {
             snprintf(line, sizeof(line), "%02u/%02u/%04u  %02u:%02u",
@@ -1237,7 +1237,7 @@ void TouchUi::press(int x, int y) {
             openDay(weekday_);
         } else if (inside(x, y, 275, 398, 250, 56)) {
             if (snapshot_.bypass_status == MaintenanceBypassStatus::active) {
-                message("Esclusione manutenzione: forzatura non disponibile.");
+                message("Esclusione manutenzione: comando manuale non disponibile.");
                 return;
             }
             if (status_.status != CommunicationStatus::live ||
