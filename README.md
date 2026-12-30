@@ -63,6 +63,11 @@ For bench hardware testing only, hold the Opta **USER** button for five seconds
 to activate bypass feedback. Release it to enter removal-pending state; normal
 control resumes only after GIGA acknowledgement.
 
+Before installed-system use, follow the
+[owner operating procedure](docs/owner-operating-procedure.md) and complete
+the [installed-system commissioning record](docs/commissioning-record.md).
+These documents do not replace professional work or claim certification.
+
 ## Serial console
 
 The GIGA serial console accepts newline-terminated version-2 schedule requests.

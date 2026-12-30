@@ -14,10 +14,10 @@ The implementation handoff contains:
 - Retry, timeout and stale-status behavior.
 - Build and configuration instructions sufficient to reproduce the software.
 - Test source, test reports and relevant logs.
-- The owner-maintained wiring and commissioning record.
+- The [owner-maintained commissioning record](commissioning-record.md).
 - Photographs and diagrams of the actual installed arrangement.
 - An unresolved-risk register.
-- An owner operating procedure, including protective isolation and the
+- An [owner operating procedure](owner-operating-procedure.md), including protective isolation and the
   maintenance bypass.
 
 ### Issue 12 firmware test and build seam

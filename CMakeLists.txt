@@ -58,3 +58,8 @@ target_include_directories(opta_sketch_tests PRIVATE tests/native/arduino)
 target_link_libraries(opta_sketch_tests PRIVATE water_pump_control unity)
 
 add_test(NAME opta_sketch_tests COMMAND opta_sketch_tests)
+
+add_executable(documentation_tests
+    tests/native/DocumentationTests.cpp
+)
+add_test(NAME documentation_tests COMMAND documentation_tests ${CMAKE_SOURCE_DIR})
