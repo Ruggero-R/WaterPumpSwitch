@@ -40,11 +40,21 @@ struct CalendarClock {
     uint16_t minute_of_day;
 };
 
+constexpr uint16_t first_control_year = 2026;
+constexpr uint16_t last_control_year = 2100;
+constexpr uint16_t minutes_per_day = 24 * 60;
+
+bool isValidCalendarDate(const CalendarClock& clock);
+uint8_t weekdayOf(uint16_t year, uint8_t month, uint8_t day);
+bool sameLocalMinute(const CalendarClock& left, const CalendarClock& right);
+
 enum class CommunicationStatus : uint8_t {
     unknown,
     live,
     stale
 };
+
+constexpr uint32_t status_stale_after_ms = 5000;
 
 enum class RecoveryFaultStatus : uint8_t {
     none,
@@ -219,13 +229,6 @@ struct ManualOverrideState {
     CalendarClock end;
 };
 
-struct GigaClockCorrectionState {
-    GigaClockCorrectionState();
-
-    ClockCorrectionStatus status;
-    uint32_t sent_elapsed_ms;
-};
-
 struct GigaStatusState {
     GigaStatusState();
 
@@ -245,62 +248,7 @@ ScheduleRequestStatus copyScheduleWeekdays(
     const uint8_t* target_weekdays,
     uint8_t target_count);
 
-bool parseScheduleRequestAckV2(
-    const char* frame,
-    uint16_t length,
-    ScheduleRequestResult& result,
-    RequestRejectionReason* reason = nullptr);
-
-bool parseScheduleDayResponseV2(
-    const char* frame,
-    uint16_t length,
-    ScheduleRequest& request,
-    bool& configured);
-
 Decision evaluate(const DecisionContext& context);
-
-bool parseStatusResponse(
-    const char* frame,
-    uint16_t length,
-    RelayCommand& command);
-
-bool parseStatusResponseV2(
-    const char* frame,
-    uint16_t length,
-    StatusSnapshot& status);
-
-bool parseManualOverrideAckV2(
-    const char* frame,
-    uint16_t length,
-    ScheduleRequestResult& result,
-    RequestRejectionReason* reason = nullptr);
-
-const char* requestRejectionReasonToken(RequestRejectionReason reason);
-
-bool parseManualOverridePreviewV2(
-    const char* frame,
-    uint16_t length,
-    OverridePreviewResult& result,
-    CalendarClock& end);
-
-bool parseClockCorrectionResponseV2(
-    const char* frame,
-    uint16_t length,
-    ClockCorrectionStatus& result);
-
-void submitGigaClockCorrection(
-    GigaClockCorrectionState& state,
-    uint32_t elapsed_ms);
-
-ClockCorrectionStatus refreshGigaClockCorrection(
-    GigaClockCorrectionState& state,
-    uint32_t elapsed_ms);
-
-void acknowledgeGigaClockCorrection(
-    GigaClockCorrectionState& state,
-    ClockCorrectionStatus result);
-
-void addLocalMinutes(CalendarClock& clock, uint16_t minutes);
 
 bool resolveNextLocalOccurrence(
     const CalendarClock& now,

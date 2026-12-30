@@ -1,4 +1,5 @@
-#include <boards/GigaAdapter.h>
+#include <protocol/Protocol.h>
+#include <protocol/Request.h>
 #include <boards/NetworkConfig.h>
 #include <WaterPumpCredentials.h>
 
@@ -6,17 +7,13 @@
 #include <WiFiClient.h>
 #include <cstdio>
 #include <cstring>
-#ifdef ARDUINO
 #include "TouchUi.h"
-#endif
 
 using namespace water_pump;
 
 namespace {
 
-const uint16_t status_port = 8080;
 const uint32_t poll_interval_ms = 1000;
-const uint32_t stale_after_ms = 5000;
 const uint32_t socket_timeout_ms = 25;
 const char status_request[] = "{\"v\":2,\"type\":\"get_status\"}\n";
 
@@ -43,13 +40,11 @@ StatusSnapshot giga_status_snapshot = {
     MaintenanceBypassStatus::none,
     {false, {0, 0, 0, 0, 0}, RelayCommand::off}
 };
-GigaClockCorrectionState giga_clock_correction;
+ClockCorrectionStatus giga_clock_correction = ClockCorrectionStatus::unconfirmed;
+uint32_t clock_correction_sent_ms = 0;
 bool giga_clock_correction_requested = false;
-ClockCorrectionStatus displayed_correction =
-    ClockCorrectionStatus::unconfirmed;
 bool giga_clock_correction_timeout_printed = false;
 
-#ifdef ARDUINO
 TouchUi::SendResult sendUiRequest(const char* payload, uint32_t& id);
 TouchUi touch_ui(sendUiRequest);
 uint32_t next_ui_id = 0;
@@ -80,7 +75,6 @@ TouchUi::SendResult sendUiRequest(const char* payload, uint32_t& id) {
     }
     return TouchUi::SendResult::sent;
 }
-#endif
 
 bool parseUiEnvelope(char* frame, size_t length, uint32_t& id,
                      const char*& payload, uint16_t& payload_length) {
@@ -206,9 +200,9 @@ void printGigaStatus(CommunicationStatus status) {
 
     if (giga_clock_correction_requested) {
         Serial.print("Clock correction: ");
-        if (giga_clock_correction.status == ClockCorrectionStatus::applied) {
+        if (giga_clock_correction == ClockCorrectionStatus::applied) {
             Serial.println("Applied");
-        } else if (giga_clock_correction.status ==
+        } else if (giga_clock_correction ==
                    ClockCorrectionStatus::rejected) {
             Serial.println("Rejected");
         } else {
@@ -270,7 +264,7 @@ void reconnectGiga(uint32_t now_ms) {
     if (WiFi.status() == WL_CONNECTED) {
         response_length = 0;
         response_overflow = false;
-        status_client.connect(opta_address, status_port);
+        status_client.connect(opta_address, network::status_port);
     }
 
     if (status_client.connected()) {
@@ -284,9 +278,7 @@ void reconnectGiga(uint32_t now_ms) {
 
 void setup() {
     Serial.begin(115200);
-#ifdef ARDUINO
     touch_ui.begin();
-#endif
     printGigaStatus(CommunicationStatus::unknown);
     status_client.setSocketTimeout(socket_timeout_ms);
     WiFi.begin(SECRET_SSID, SECRET_PASS);
@@ -294,13 +286,11 @@ void setup() {
 
 void loop() {
     uint32_t now_ms = millis();
-#ifdef ARDUINO
     if (ui_connection_was_connected && !status_client.connected()) {
         touch_ui.invalidateSchedule();
         ui_connection_was_connected = false;
     }
-#endif
-    bool serial_confirm_sent = false;
+    bool serial_request_sent = false;
     while (Serial.available()) {
         const int byte = Serial.read();
         if (byte < 0) {
@@ -311,23 +301,28 @@ void loop() {
                 serial_frame[serial_length] = '\n';
                 serial_frame[serial_length + 1] = '\0';
                 if (status_client.connected()) {
-#ifdef ARDUINO
-                    if (strstr(serial_frame, "\"type\":\"get_status\"") == nullptr &&
-                        strstr(serial_frame, "\"type\":\"get_schedule\"") == nullptr &&
-                        strstr(serial_frame, "\"type\":\"manual_override\"") == nullptr &&
-                        strstr(serial_frame, "\"type\":\"cancel_override\"") == nullptr) {
+                    const JsonCursor request(serial_frame, serial_length);
+                    JsonCursor header = request;
+                    uint32_t version = 0;
+                    auto type = readRequestHeader(header, version);
+                    if (type == RequestType::unknown) {
+                        type = inspectUnorderedRequest(request).type;
+                    }
+                    if (type != RequestType::get_status &&
+                        type != RequestType::get_schedule &&
+                        type != RequestType::manual_override &&
+                        type != RequestType::cancel_override) {
                         touch_ui.invalidateSchedule();
                     }
-#endif
                     if (status_client.print(serial_frame) != serial_length + 1) {
                         Serial.println("Failed to send serial request");
                         status_client.stop();
                         scheduleReconnect(millis());
                     } else {
-                        serial_confirm_sent = true;
-                        if (strstr(serial_frame, "\"type\":\"confirm_time\"") != nullptr) {
-                            submitGigaClockCorrection(
-                                giga_clock_correction, millis());
+                        serial_request_sent = true;
+                        if (type == RequestType::confirm_time) {
+                            giga_clock_correction = ClockCorrectionStatus::unconfirmed;
+                            clock_correction_sent_ms = millis();
                             giga_clock_correction_requested = true;
                             giga_clock_correction_timeout_printed = false;
                         }
@@ -360,11 +355,11 @@ void loop() {
             reconnectGiga(now_ms);
             now_ms = millis();
         }
-    } else if (!serial_confirm_sent &&
+    } else if (!serial_request_sent &&
                now_ms - last_poll_ms >= poll_interval_ms &&
                (status != CommunicationStatus::live ||
                 now_ms - giga_status.last_valid_response_ms <
-                    stale_after_ms - socket_timeout_ms)) {
+                    status_stale_after_ms - socket_timeout_ms)) {
         last_poll_ms = now_ms;
         if (status_client.print(status_request) != sizeof(status_request) - 1) {
             Serial.println("Failed to send status request");
@@ -382,7 +377,6 @@ void loop() {
             if (response_length > 0 && response_frame[response_length - 1] == '\r') {
                 --response_length;
             }
-#ifdef ARDUINO
             uint32_t ui_id = 0;
             const char* ui_payload = nullptr;
             uint16_t ui_payload_length = 0;
@@ -394,16 +388,13 @@ void loop() {
                 response_overflow = false;
                 continue;
             }
-#endif
             ClockCorrectionStatus correction =
                 ClockCorrectionStatus::unconfirmed;
             bool is_correction_ack = false;
             if (!response_overflow &&
                 parseClockCorrectionResponseV2(
                     response_frame, response_length, correction)) {
-                acknowledgeGigaClockCorrection(
-                    giga_clock_correction, correction);
-                displayed_correction = correction;
+                giga_clock_correction = correction;
                 giga_clock_correction_timeout_printed = true;
                 is_correction_ack = true;
                 printGigaStatus(
@@ -452,44 +443,7 @@ void loop() {
                 if (!response_overflow &&
                     parseStatusResponseV2(
                         response_frame, response_length, snapshot)) {
-                    const NextScheduleTransition& next =
-                        snapshot.next_transition;
-                    const NextScheduleTransition& previous_next =
-                        giga_status_snapshot.next_transition;
-                    const bool changed =
-                        snapshot.relay_command != giga_status_snapshot.relay_command ||
-                        snapshot.bypass_status != giga_status_snapshot.bypass_status ||
-                        snapshot.fault != giga_status_snapshot.fault ||
-                        snapshot.switching_fault !=
-                            giga_status_snapshot.switching_fault ||
-                        snapshot.pump_operation != giga_status_snapshot.pump_operation ||
-                        snapshot.clock_status != giga_status_snapshot.clock_status ||
-                        snapshot.override_type != giga_status_snapshot.override_type ||
-                        snapshot.override_mode != giga_status_snapshot.override_mode ||
-                        snapshot.override_end.year != giga_status_snapshot.override_end.year ||
-                        snapshot.override_end.month != giga_status_snapshot.override_end.month ||
-                        snapshot.override_end.day != giga_status_snapshot.override_end.day ||
-                        snapshot.override_end.minute_of_day !=
-                            giga_status_snapshot.override_end.minute_of_day ||
-                        snapshot.has_current_clock !=
-                            giga_status_snapshot.has_current_clock ||
-                        (snapshot.has_current_clock &&
-                         (snapshot.current_clock.year !=
-                              giga_status_snapshot.current_clock.year ||
-                          snapshot.current_clock.month !=
-                              giga_status_snapshot.current_clock.month ||
-                          snapshot.current_clock.day !=
-                              giga_status_snapshot.current_clock.day ||
-                          snapshot.current_clock.minute_of_day !=
-                              giga_status_snapshot.current_clock.minute_of_day)) ||
-                        next.has_transition != previous_next.has_transition ||
-                        (next.has_transition &&
-                         (next.clock.year != previous_next.clock.year ||
-                          next.clock.month != previous_next.clock.month ||
-                          next.clock.day != previous_next.clock.day ||
-                          next.clock.weekday != previous_next.clock.weekday ||
-                          next.clock.minute_of_day != previous_next.clock.minute_of_day ||
-                          next.relay_command != previous_next.relay_command));
+                    const bool changed = !sameStatusSnapshot(snapshot, giga_status_snapshot);
                     now_ms = millis();
                     giga_status_snapshot = snapshot;
                     acknowledgeGigaStatus(
@@ -519,27 +473,23 @@ void loop() {
     }
 
     if (giga_clock_correction_requested &&
-        giga_clock_correction.status ==
+        giga_clock_correction ==
             ClockCorrectionStatus::unconfirmed &&
-        now_ms - giga_clock_correction.sent_elapsed_ms >= 5000 &&
+        now_ms - clock_correction_sent_ms >= acknowledgement_timeout_ms &&
         !giga_clock_correction_timeout_printed) {
         giga_clock_correction_timeout_printed = true;
-        refreshGigaClockCorrection(
-            giga_clock_correction, now_ms);
         printGigaStatus(status);
     }
 
     if (status_client.connected() &&
-        now_ms - last_connection_response_ms >= stale_after_ms) {
+        now_ms - last_connection_response_ms >= status_stale_after_ms) {
         status_client.stop();
         scheduleReconnect(millis());
     }
-#ifdef ARDUINO
     if (ui_connection_was_connected && !status_client.connected()) {
         touch_ui.invalidateSchedule();
     }
     ui_connection_was_connected = status_client.connected();
     touch_ui.setStatus(giga_status, giga_status_snapshot);
     touch_ui.tick(millis());
-#endif
 }

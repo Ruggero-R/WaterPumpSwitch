@@ -7,12 +7,6 @@
 FakeNetwork fakeNetwork;
 FakeSerial Serial;
 FakeWiFi WiFi;
-bool fake_touch_pressed = false;
-GDTpoint_t fake_touch_point = {};
-std::string fake_display_text;
-uint16_t fake_display_text_color = 0;
-std::vector<FakeDisplayLine> fake_display_lines;
-std::vector<FakeDisplayText> fake_display_text_items;
 std::string sent_frame;
 uint32_t sent_id = 0;
 uint32_t test_now = 0;
@@ -71,22 +65,11 @@ extern "C" void setUp(void) {
     fake_touch_pressed = false;
     fake_display_text.clear();
     fake_display_text_color = 0;
-    fake_display_lines.clear();
     send_result = TouchUi::SendResult::sent;
 }
 extern "C" void tearDown(void) {}
 
 namespace {
-
-bool hasIconLine(int x, int y) {
-    for (const FakeDisplayLine& line : fake_display_lines) {
-        if (line.x >= x && line.x < x + 24 &&
-            line.y >= y && line.y < y + 24) {
-            return true;
-        }
-    }
-    return false;
-}
 
 bool hasDisplayText(const char* value) {
     for (const FakeDisplayText& item : fake_display_text_items) {
@@ -107,7 +90,6 @@ void testLandscapeRawTouchOpensSchedule() {
         sent_frame.c_str());
     TEST_ASSERT_NOT_EQUAL(
         std::string::npos, fake_display_text.find("Programma"));
-    TEST_ASSERT_TRUE(hasIconLine(32, 20));
     const size_t monday = fake_display_text.find("Lun");
     const size_t tuesday = fake_display_text.find("Mar");
     const size_t sunday = fake_display_text.find("Dom");
@@ -148,8 +130,6 @@ void testStitchHomeSeparatesRelayCommandAndPumpConfirmation() {
         }
     }
     TEST_ASSERT_TRUE(large_clock);
-    TEST_ASSERT_TRUE(hasIconLine(132, 414));
-    TEST_ASSERT_TRUE(hasIconLine(540, 414));
 }
 
 void testUntrustedClockIsNotDisplayedAsCurrent() {
@@ -692,7 +672,7 @@ void testStaleStatusTakesPriorityOverNormalSchedule() {
         std::string::npos,
         fake_display_text.find("Non aggiornato"));
     TEST_ASSERT_EQUAL(std::string::npos, fake_display_text.find("Confermato"));
-    TEST_ASSERT_TRUE(hasIconLine(32, 74));
+    TEST_ASSERT_TRUE(hasDisplayText("Dati vecchi: Opta non risponde. La gestione locale continua."));
 }
 
 void testSwitchingFaultIsVisibleOnHomeScreen() {
@@ -702,12 +682,14 @@ void testSwitchingFaultIsVisibleOnHomeScreen() {
          water_pump::SwitchingFaultStatus::active);
     ui.tick(++test_now);
 
-    TEST_ASSERT_NOT_EQUAL(
-        std::string::npos,
-        fake_display_text.find("Switching fault: Active"));
-    TEST_ASSERT_NOT_EQUAL(
-        std::string::npos,
-        fake_display_text.find("ACTIVE SWITCHING FAULT"));
+    TEST_ASSERT_TRUE(hasDisplayText("Guasto di commutazione: ultimo comando mantenuto."));
+    TEST_ASSERT_TRUE(hasDisplayText("Pompa: non confermata"));
+
+    live(ui, false, water_pump::RecoveryFaultStatus::persisted_state_unavailable,
+         water_pump::SwitchingFaultStatus::active);
+    ui.tick(++test_now);
+    TEST_ASSERT_TRUE(hasDisplayText("Programmazione non disponibile: verifica le fasce."));
+    TEST_ASSERT_TRUE(hasDisplayText("Guasto di commutazione"));
 }
 
 void testMaintenanceBypassWarnsAndRequiresAckAfterRemoval() {

@@ -3,6 +3,7 @@
 #include <ctime>
 
 #include "WiFi.h"
+#include "../../sketches/Opta/RetainedStorageDetail.h"
 
 FakeNetwork fakeNetwork;
 FakeSerial Serial;
@@ -24,6 +25,8 @@ extern "C" void setUp(void) {}
 extern "C" void tearDown(void) {}
 
 namespace {
+
+using namespace water_pump::opta_retained::detail;
 
 ScheduleState scheduleWithPeriod(
     uint8_t weekday,
@@ -611,6 +614,24 @@ void testScheduleChangeCancelsOverrideOnlyAfterPersistentChange() {
     TEST_ASSERT_EQUAL_INT(RelayCommand::off, opta_relay_command);
 }
 
+void testReorderedScheduleEditGetsScheduleRejection() {
+    resetOptaState();
+    setup();
+    fakeNetwork.incoming_client = true;
+    fakeNetwork.response =
+        "{\"weekday\":1,\"v\":2,\"type\":\"schedule_edit\","
+        "\"periods\":[[\"09:00\",\"10:30\"]]}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"REJECTED\","
+        "\"reason\":\"invalid_request\"}", fakeNetwork.request.c_str());
+    fakeNetwork.response = "{\"v\":2,\"type\":\"get_schedule\",\"weekday\":1}\n";
+    loop();
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"schedule_day\",\"weekday\":1,"
+        "\"configured\":false,\"periods\":[]}", fakeNetwork.request.c_str());
+}
+
 void testScheduleReadReportsAcceptedDataWithoutChangingIt() {
     resetOptaState();
     setup();
@@ -758,7 +779,7 @@ void testMaintenanceBypassRequiresRemovalAcknowledgement() {
     TEST_ASSERT_EQUAL_INT(RelayCommand::on, opta_relay_command);
 
     fakeNetwork.response =
-        "{\"v\":2,\"type\":\"bypass_feedback\",\"active\":false}\n";
+        "{\"active\":false,\"v\":2,\"type\":\"bypass_feedback\"}\n";
     loop();
     TEST_ASSERT_EQUAL_INT(
         MaintenanceBypassStatus::removal_pending_ack, opta_bypass_status);
@@ -820,6 +841,7 @@ int main() {
     RUN_TEST(testManualOverrideIsDiscardedByRestart);
     RUN_TEST(testScheduleEditCopyAndRejectAreAcknowledgedEndToEnd);
     RUN_TEST(testScheduleChangeCancelsOverrideOnlyAfterPersistentChange);
+    RUN_TEST(testReorderedScheduleEditGetsScheduleRejection);
     RUN_TEST(testScheduleReadReportsAcceptedDataWithoutChangingIt);
     RUN_TEST(testUiResponsesCarryRequestIdentityWithoutChangingSerialResponses);
     RUN_TEST(testLegacyRetainedScheduleMigratesWithoutChangingItsMeaning);

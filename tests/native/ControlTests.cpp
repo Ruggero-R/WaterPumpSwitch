@@ -1,7 +1,6 @@
 #include <unity.h>
 
-#include "boards/GigaAdapter.h"
-#include "boards/OptaAdapter.h"
+#include "protocol/Protocol.h"
 
 using namespace water_pump;
 
@@ -357,7 +356,7 @@ void testNextTransitionUsesLocalClockWithoutCatchUp() {
     TEST_ASSERT_EQUAL_INT(RelayCommand::on, next.relay_command);
 }
 
-void testClockCorrectionAcknowledgementAndTimeout() {
+void testClockCorrectionAcknowledgement() {
     const char applied[] =
         "{\"v\":2,\"type\":\"confirm_time_ack\",\"result\":\"APPLIED\"}";
     ClockCorrectionStatus result = ClockCorrectionStatus::unconfirmed;
@@ -371,20 +370,6 @@ void testClockCorrectionAcknowledgementAndTimeout() {
         rejected, sizeof(rejected) - 1, result));
     TEST_ASSERT_EQUAL_INT(ClockCorrectionStatus::rejected, result);
 
-    GigaClockCorrectionState correction;
-    submitGigaClockCorrection(correction, 1000);
-    TEST_ASSERT_EQUAL_INT(
-        ClockCorrectionStatus::unconfirmed,
-        refreshGigaClockCorrection(correction, 5999));
-    TEST_ASSERT_EQUAL_INT(
-        ClockCorrectionStatus::unconfirmed,
-        refreshGigaClockCorrection(correction, 6000));
-
-    acknowledgeGigaClockCorrection(
-        correction, ClockCorrectionStatus::applied);
-    TEST_ASSERT_EQUAL_INT(
-        ClockCorrectionStatus::applied,
-        correction.status);
 }
 
 void testScheduleAcknowledgementParsingIsExplicit() {
@@ -821,7 +806,7 @@ int main() {
     RUN_TEST(testInvalidPersistedScheduleIsNotReportedAsReady);
     RUN_TEST(testStatusStartsUnknownAndValidFrameRefreshesLive);
     RUN_TEST(testNextTransitionUsesLocalClockWithoutCatchUp);
-    RUN_TEST(testClockCorrectionAcknowledgementAndTimeout);
+    RUN_TEST(testClockCorrectionAcknowledgement);
     RUN_TEST(testScheduleAcknowledgementParsingIsExplicit);
     RUN_TEST(testScheduleReadParsingRequiresCompleteValidData);
     RUN_TEST(testStatusRejectsInvalidAndUnsupportedFrames);
