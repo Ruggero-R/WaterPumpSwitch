@@ -3,10 +3,13 @@
 #ifdef ARDUINO
 #include <Fonts/FreeMonoBold12pt7b.h>
 #include <Fonts/FreeMonoBold18pt7b.h>
+#include <Fonts/FreeMonoBold24pt7b.h>
 #include <Fonts/FreeSans9pt7b.h>
+#include <Fonts/FreeSans12pt7b.h>
 #include <Fonts/FreeSansBold9pt7b.h>
 #include <Fonts/FreeSansBold12pt7b.h>
 #include <Fonts/FreeSansBold18pt7b.h>
+#include <Fonts/FreeSansBold24pt7b.h>
 #endif
 #include <protocol/Protocol.h>
 #include <cstdio>
@@ -888,20 +891,22 @@ void TouchUi::drawHome(bool clock_trusted)
 
         const char *relay = !acknowledged ? "SCONOSCIUTO" :
                             stale_status ? (on ? "ON?" : "OFF?") : on ? "ON" : "OFF";
-        const int relay_width = !acknowledged ? 204 : on && !stale_status ? 92 : 108;
-        card(display_, 42, middle - 31, relay_width, 62,
+        const int relay_width = !acknowledged ? 260 : on && !stale_status ? 112 : 144;
+        const int relay_x = (800 - relay_width) / 2;
+        const int relay_y = middle - 36;
+        const int detail_y = middle + (alert && message_[0] ? 23 : 35);
+        card(display_, relay_x, relay_y - 35, relay_width, 70,
              stale_status ? panel : healthy && on ? success_container : stale_container,
              stale_status ? stale : healthy && on ? success : outline, true);
-        drawText(display_, 42, middle, relay,
-                 acknowledged ? FreeSansBold18pt7b : FreeSansBold12pt7b,
+        drawText(display_, relay_x, relay_y, relay,
+                 acknowledged ? FreeSansBold24pt7b : FreeSansBold18pt7b,
                  healthy && on ? on_success_container : ink, relay_width);
 
-        const int next_x = 42 + relay_width + 16;
         if (!acknowledged || !clock_trusted || (!manual && !next.has_transition))
         {
-            label(next_x, middle, !acknowledged ? "Nessun dato Opta" :
-                  !clock_trusted ? "Orologio non affidabile - cambio non disponibile" :
-                                   "Nessun cambio programmato", ink);
+            drawText(display_, 18, detail_y, !acknowledged ? "Nessun dato Opta" :
+                     !clock_trusted ? "Orologio non affidabile - cambio non disponibile" :
+                                      "Nessun cambio programmato", FreeSans12pt7b, ink, 764);
         }
         else
         {
@@ -916,18 +921,31 @@ void TouchUi::drawHome(bool clock_trusted)
             }
             else if (on != next_on && !fault && !switching_fault)
                 when_label = "fino alle";
-            int x = label(next_x, middle, when_label, ink);
-            time(when);
-            x = drawText(display_, x + 12, middle, line, FreeMonoBold18pt7b,
-                         stale_status ? ink : primary);
             const CalendarClock &now = snapshot_.current_clock;
-            if (has_clock && when.year == now.year && when.month == now.month && when.day == now.day)
-                label(x + 12, middle, "Oggi", ink);
-            else
-            {
-                date(when);
-                label(x + 12, middle, line, ink);
-            }
+            const bool today = has_clock && when.year == now.year &&
+                               when.month == now.month && when.day == now.day;
+            time(when);
+            char when_time[sizeof(line)];
+            snprintf(when_time, sizeof(when_time), "%s", line);
+            date(when);
+            const char *when_date = today ? "Oggi" : line;
+            int16_t left, text_top;
+            uint16_t width, height;
+            display_.setTextSize(1);
+            display_.setFont(&FreeSans12pt7b);
+            display_.getTextBounds(when_label, 0, 0, &left, &text_top, &width, &height);
+            int total_width = width;
+            display_.setFont(&FreeSansBold18pt7b);
+            display_.getTextBounds(when_date, 0, 0, &left, &text_top, &width, &height);
+            total_width += width + 24;
+            display_.setFont(&FreeMonoBold24pt7b);
+            display_.getTextBounds(when_time, 0, 0, &left, &text_top, &width, &height);
+            total_width += width;
+            int x = (800 - total_width) / 2;
+            x = drawText(display_, x, detail_y, when_label, FreeSans12pt7b, ink);
+            x = drawText(display_, x + 12, detail_y, when_time, FreeMonoBold24pt7b,
+                         stale_status ? ink : primary);
+            drawText(display_, x + 12, detail_y, when_date, FreeSansBold18pt7b, ink);
             if (manual && next.has_transition)
             {
                 snprintf(line, sizeof(line), "Da programma: %s %s %02u/%02u %02u:%02u%s",
@@ -935,7 +953,7 @@ void TouchUi::drawHome(bool clock_trusted)
                          weekdayName(weekdayOf(next.clock.year, next.clock.month, next.clock.day)),
                          next.clock.day, next.clock.month, next.clock.minute_of_day / 60,
                          next.clock.minute_of_day % 60, stale_status ? "?" : "");
-                label(next_x, middle + 38, line, ink);
+                drawText(display_, 18, detail_y + 31, line, FreeSans9pt7b, ink, 764);
             }
         }
 

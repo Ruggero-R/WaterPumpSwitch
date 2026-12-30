@@ -163,11 +163,25 @@ void testHomeShowsActualScheduleAndOverrideTimes() {
     snapshot.next_transition = {true, {2026, 12, 31, 4, 720}, RelayCommand::on};
     ui.setStatus(state, snapshot);
     ui.tick(++test_now);
-    TEST_ASSERT_TRUE(hasDisplayText("OFF"));
-    TEST_ASSERT_TRUE(hasDisplayText("fino alle"));
-    TEST_ASSERT_TRUE(hasDisplayText("12:00"));
-    TEST_ASSERT_TRUE(hasDisplayText("Gio 31/12"));
-    TEST_ASSERT_FALSE(hasDisplayText("ON alle"));
+    const auto* relay = displayText("OFF");
+    const auto* transition = displayText("fino alle");
+    const auto* time = displayText("12:00");
+    const auto* date = displayText("Gio 31/12");
+    TEST_ASSERT_NOT_NULL(relay);
+    TEST_ASSERT_NOT_NULL(transition);
+    TEST_ASSERT_NOT_NULL(time);
+    TEST_ASSERT_NOT_NULL(date);
+    TEST_ASSERT_INT_WITHIN(1, 400, relay->x + relay->width / 2);
+    TEST_ASSERT_INT_WITHIN(1, 400, (transition->x + date->x + date->width) / 2);
+    TEST_ASSERT_GREATER_THAN(relay->y + relay->height, time->y);
+    TEST_ASSERT_GREATER_THAN(transition->x + transition->width, time->x);
+    TEST_ASSERT_GREATER_THAN(time->x + time->width, date->x);
+    TEST_ASSERT_EQUAL_HEX16(0x020d, time->color);
+    TEST_ASSERT_EQUAL_HEX16(0x18e3, date->color);
+    TEST_ASSERT_GREATER_THAN(date->height, time->height);
+    TEST_ASSERT_GREATER_THAN(27, relay->height);
+    TEST_ASSERT_GREATER_THAN(23, time->height);
+    TEST_ASSERT_EQUAL_INT(9 * FreeSans12pt7b.average_width, transition->width);
 
     acknowledgeGigaStatus(state, RelayCommand::on, test_now);
     snapshot.relay_command = RelayCommand::on;
@@ -191,6 +205,19 @@ void testHomeShowsActualScheduleAndOverrideTimes() {
     TEST_ASSERT_TRUE(hasDisplayText("Mar 29/12"));
     TEST_ASSERT_TRUE(hasDisplayText("Da programma: OFF Lun 28/12 22:30"));
     TEST_ASSERT_TRUE(hasDisplayText("Pompa: confermata"));
+    assertTextFits();
+
+    state.status = CommunicationStatus::stale;
+    ui.setStatus(state, snapshot);
+    ui.tick(++test_now);
+    const auto* stale_time = displayText("06:00?");
+    const auto* programmed = displayText("Da programma: OFF Lun 28/12 22:30?");
+    const auto* footer = displayText("Stato attuale ignoto - Rileggi prima di modificare");
+    TEST_ASSERT_NOT_NULL(stale_time);
+    TEST_ASSERT_NOT_NULL(programmed);
+    TEST_ASSERT_NOT_NULL(footer);
+    TEST_ASSERT_GREATER_THAN(stale_time->y + stale_time->height, programmed->y);
+    TEST_ASSERT_GREATER_THAN(programmed->y + programmed->height, footer->y);
     assertTextFits();
 }
 
@@ -771,7 +798,10 @@ void testStaleStatusTakesPriorityOverNormalSchedule() {
         fake_display_text.find("Stato attuale ignoto"));
     TEST_ASSERT_TRUE(hasDisplayText("OFF?"));
     TEST_ASSERT_TRUE(hasDisplayText("10:00?"));
+    TEST_ASSERT_TRUE(hasDisplayText("fino alle"));
     TEST_ASSERT_TRUE(hasDisplayText("11:00?"));
+    TEST_ASSERT_TRUE(hasDisplayText("Mar 29/12"));
+    TEST_ASSERT_EQUAL_HEX16(displayText("fino alle")->color, displayText("11:00?")->color);
     TEST_ASSERT_FALSE(hasDisplayText("Confermato Opta"));
     TEST_ASSERT_FALSE(hasDisplayText("Pompa: confermata"));
     TEST_ASSERT_TRUE(hasDisplayText("Dati vecchi: Opta non risponde. La gestione locale continua."));

@@ -15,6 +15,7 @@ struct FakeDisplayText {
     std::string value;
     int width;
     int height;
+    uint16_t color;
 };
 extern std::vector<FakeDisplayText> fake_display_text_items;
 
@@ -24,11 +25,14 @@ struct GFXfont {
 };
 // shortcut: approximate font metrics for native layout checks; verify actual glyphs on the GIGA.
 constexpr GFXfont FreeSans9pt7b{8, 15};
+constexpr GFXfont FreeSans12pt7b{12, 20};
 constexpr GFXfont FreeSansBold9pt7b{9, 15};
 constexpr GFXfont FreeSansBold12pt7b{13, 20};
 constexpr GFXfont FreeSansBold18pt7b{22, 27};
+constexpr GFXfont FreeSansBold24pt7b{29, 36};
 constexpr GFXfont FreeMonoBold12pt7b{14, 16};
 constexpr GFXfont FreeMonoBold18pt7b{20, 23};
+constexpr GFXfont FreeMonoBold24pt7b{27, 31};
 
 class GigaDisplay_GFX {
 public:
@@ -60,7 +64,7 @@ public:
         uint16_t width, height;
         getTextBounds(value, x_, y_, &left, &top, &width, &height);
         fake_display_text += value;
-        fake_display_text_items.push_back({left, top, size_, value, width, height});
+        fake_display_text_items.push_back({left, top, size_, value, width, height, fake_display_text_color});
     }
 
 private:
