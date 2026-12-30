@@ -54,6 +54,11 @@ enum class RecoveryFaultStatus : uint8_t {
     invalid_persisted_schedule
 };
 
+enum class SwitchingFaultStatus : uint8_t {
+    none,
+    active
+};
+
 enum class ClockCorrectionStatus : uint8_t {
     unconfirmed,
     applied,
@@ -89,6 +94,7 @@ struct StatusSnapshot {
     ManualOverrideType override_type;
     OverrideMode override_mode;
     CalendarClock override_end;
+    SwitchingFaultStatus switching_fault;
 };
 
 struct SchedulePeriod {
@@ -186,6 +192,7 @@ struct DecisionContext {
     OverrideMode override_mode;
     MaintenanceBypassStatus bypass_status;
     RelayCommand last_relay_command;
+    SwitchingFaultStatus switching_fault;
 };
 
 enum class DecisionStatus : uint8_t {
@@ -200,6 +207,7 @@ struct Decision {
     DecisionStatus status;
     RelayCommand command;
     PumpOperationConfirmation pump_operation;
+    SwitchingFaultStatus switching_fault;
 };
 
 struct ManualOverrideState {

@@ -348,6 +348,7 @@ void TouchUi::setStatus(const GigaStatusState &status, const StatusSnapshot &sna
         status_.relay_command != status.relay_command ||
         snapshot_.bypass_status != snapshot.bypass_status ||
         snapshot_.fault != snapshot.fault ||
+        snapshot_.switching_fault != snapshot.switching_fault ||
         snapshot_.pump_operation != snapshot.pump_operation ||
         snapshot_.clock_status != snapshot.clock_status ||
         snapshot_.override_type != snapshot.override_type ||

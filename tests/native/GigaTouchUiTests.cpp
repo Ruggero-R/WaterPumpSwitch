@@ -41,7 +41,9 @@ void live(
     TouchUi& ui,
     bool with_override = false,
     water_pump::RecoveryFaultStatus fault =
-        water_pump::RecoveryFaultStatus::none) {
+        water_pump::RecoveryFaultStatus::none,
+    water_pump::SwitchingFaultStatus switching_fault =
+        water_pump::SwitchingFaultStatus::none) {
     water_pump::GigaStatusState state;
     water_pump::acknowledgeGigaStatus(state, water_pump::RelayCommand::off, 0);
     water_pump::StatusSnapshot snapshot = {
@@ -51,6 +53,7 @@ void live(
         water_pump::MaintenanceBypassStatus::none,
         {false, {0, 0, 0, 0, 0}, water_pump::RelayCommand::off}
     };
+    snapshot.switching_fault = switching_fault;
     snapshot.has_current_clock = true;
     snapshot.current_clock = {2026, 12, 28, 1, 600};
     if (with_override) {
@@ -692,6 +695,21 @@ void testStaleStatusTakesPriorityOverNormalSchedule() {
     TEST_ASSERT_TRUE(hasIconLine(32, 74));
 }
 
+void testSwitchingFaultIsVisibleOnHomeScreen() {
+    TouchUi ui(sendRequest);
+    ui.begin();
+    live(ui, false, water_pump::RecoveryFaultStatus::none,
+         water_pump::SwitchingFaultStatus::active);
+    ui.tick(++test_now);
+
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fake_display_text.find("Switching fault: Active"));
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fake_display_text.find("ACTIVE SWITCHING FAULT"));
+}
+
 void testMaintenanceBypassWarnsAndRequiresAckAfterRemoval() {
     TouchUi ui(sendRequest);
     ui.begin();
@@ -770,6 +788,7 @@ int main() {
     RUN_TEST(testDurationPresetsAndFiveMinuteControls);
     RUN_TEST(testEndTimeOverridePreviewsNextOccurrenceAndCanBeCancelled);
     RUN_TEST(testStaleStatusTakesPriorityOverNormalSchedule);
+    RUN_TEST(testSwitchingFaultIsVisibleOnHomeScreen);
     RUN_TEST(testMaintenanceBypassWarnsAndRequiresAckAfterRemoval);
     RUN_TEST(testDismissedReplacementDoesNotSendOrChangeOverride);
     return UNITY_END();

@@ -83,6 +83,7 @@ void resetOptaState() {
     migrated_legacy_sequence = 0;
     opta_relay_command = RelayCommand::off;
     opta_recovery_fault = RecoveryFaultStatus::persisted_state_unavailable;
+    opta_switching_fault = SwitchingFaultStatus::none;
     opta_bypass_button_pressed = false;
     opta_bypass_press_started_ms = 0;
     opta_bypass_long_press_active = false;
@@ -124,7 +125,7 @@ void testStartsAccessPointAtStaticAddress() {
     fakeNetwork.now_ms = 200;
     loop();
     TEST_ASSERT_EQUAL_STRING(
-        "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"PERSISTED_STATE_UNAVAILABLE\",\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"UNTRUSTED\",\"next_present\":false,\"current_present\":false,\"override_type\":\"NONE\",\"override_mode\":\"NONE\"}",
+        "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"PERSISTED_STATE_UNAVAILABLE\",\"switching_fault\":\"NONE\",\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"UNTRUSTED\",\"next_present\":false,\"current_present\":false,\"override_type\":\"NONE\",\"override_mode\":\"NONE\"}",
         fakeNetwork.request.c_str());
 
     fakeNetwork.now_ms = 5199;
@@ -140,7 +141,7 @@ void testStartsAccessPointAtStaticAddress() {
     fakeNetwork.response = "{\"v\":2,\"type\":\"get_status\"}\n";
     loop();
     TEST_ASSERT_EQUAL_STRING(
-        "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"PERSISTED_STATE_UNAVAILABLE\",\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"UNTRUSTED\",\"next_present\":false,\"current_present\":false,\"override_type\":\"NONE\",\"override_mode\":\"NONE\"}",
+        "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"PERSISTED_STATE_UNAVAILABLE\",\"switching_fault\":\"NONE\",\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"UNTRUSTED\",\"next_present\":false,\"current_present\":false,\"override_type\":\"NONE\",\"override_mode\":\"NONE\"}",
         fakeNetwork.request.c_str());
 }
 
@@ -244,6 +245,70 @@ void testScheduleTracksRtcWithoutConnectedClient() {
     TEST_ASSERT_NOT_EQUAL(
         std::string::npos,
         fakeNetwork.request.find("\"relay_command\":\"OFF\""));
+}
+
+void testInjectedSwitchingFaultPreservesRelayCommandAndIsReported() {
+    resetOptaState();
+    retained_slots[0] =
+        makeRetainedScheduleSlot(1, scheduleWithPeriod(1, 600, 602));
+    setup();
+
+    fakeNetwork.incoming_client = true;
+    fakeNetwork.response =
+        "{\"v\":2,\"type\":\"confirm_time\",\"year\":2026,"
+        "\"month\":12,\"day\":28,\"weekday\":1,\"minute\":600}\n";
+    loop();
+    TEST_ASSERT_EQUAL_INT(RelayCommand::on, opta_relay_command);
+
+    opta_switching_fault = SwitchingFaultStatus::active;
+    fake_rtc_time += 180;
+    loop();
+
+    TEST_ASSERT_EQUAL_INT(RelayCommand::on, opta_relay_command);
+    fakeNetwork.response = "{\"v\":2,\"type\":\"get_status\"}\n";
+    loop();
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fakeNetwork.request.find("\"relay_command\":\"ON\""));
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fakeNetwork.request.find("\"switching_fault\":\"ACTIVE\""));
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fakeNetwork.request.find("\"pump_operation\":\"UNCONFIRMED\""));
+}
+
+void testExtendedStatusWithSwitchingFaultIsComplete() {
+    resetOptaState();
+    setup();
+    retained_schedule = scheduleWithPeriod(0, 0, 1);
+    confirmed_clock = {2100, 12, 31, 5, 1439};
+    clock_confirmed = true;
+    manual_override = {
+        true,
+        OverrideMode::force_off,
+        ManualOverrideType::end_time,
+        0,
+        0,
+        {2100, 12, 31, 5, 1439}
+    };
+    opta_recovery_fault = RecoveryFaultStatus::none;
+    opta_relay_command = RelayCommand::on;
+    opta_switching_fault = SwitchingFaultStatus::active;
+    opta_bypass_status = MaintenanceBypassStatus::removal_pending_ack;
+
+    fakeNetwork.incoming_client = true;
+    fakeNetwork.response = "{\"v\":2,\"type\":\"get_status\"}\n";
+    loop();
+
+    TEST_ASSERT_TRUE(fakeNetwork.request.size() > 512);
+    TEST_ASSERT_EQUAL_INT('}', fakeNetwork.request.back());
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fakeNetwork.request.find("\"switching_fault\":\"ACTIVE\""));
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fakeNetwork.request.find("\"bypass_status\":\"REMOVAL_PENDING_ACK\""));
 }
 
 void testNextTransitionAtMidnightUsesNextDate() {
@@ -748,6 +813,8 @@ int main() {
     RUN_TEST(testStartsAccessPointAtStaticAddress);
     RUN_TEST(testOwnerClockCorrectionReturnsAppliedOrRejected);
     RUN_TEST(testScheduleTracksRtcWithoutConnectedClient);
+    RUN_TEST(testInjectedSwitchingFaultPreservesRelayCommandAndIsReported);
+    RUN_TEST(testExtendedStatusWithSwitchingFaultIsComplete);
     RUN_TEST(testNextTransitionAtMidnightUsesNextDate);
     RUN_TEST(testManualOverrideApplyReplaceCancelAndExpire);
     RUN_TEST(testManualOverrideIsDiscardedByRestart);
