@@ -41,6 +41,7 @@ private:
     enum class Tone : uint8_t { warning, progress, success, error };
 
     void draw();
+    void drawHome(bool clock_trusted);
     void target(Rect bounds, Action action, int argument = 0);
     void press(int x, int y);
     void activate(Action action, int argument);
