@@ -6,9 +6,9 @@
 	skipped="0"
 	hostname="toma"
 	time="0"
-	timestamp="2026-12-29T14:31:34"
+	timestamp="2026-12-30T09:00:30"
 	>
-	<testcase name="control_tests" classname="control_tests" time="0.00251574" status="run">
+	<testcase name="control_tests" classname="control_tests" time="0.00238293" status="run">
 		<properties/>
 		<system-out>/home/ruggero/Arduino/WaterPumpSwitch/tests/native/ControlTests.cpp:755:testScheduleIsActiveAtStartAndInactiveAtEnd:PASS
 /home/ruggero/Arduino/WaterPumpSwitch/tests/native/ControlTests.cpp:756:testRejectedRequestPreservesAcceptedSchedule:PASS
@@ -22,7 +22,7 @@
 [This part of the test output was removed since it exceeds the threshold of 1024 bytes.]
 </system-out>
 	</testcase>
-	<testcase name="giga_sketch_tests" classname="giga_sketch_tests" time="0.00253141" status="run">
+	<testcase name="giga_sketch_tests" classname="giga_sketch_tests" time="0.00259064" status="run">
 		<properties/>
 		<system-out>/home/ruggero/Arduino/WaterPumpSwitch/tests/native/GigaSketchTests.cpp:334:testReconnectsWifiAndWaitsForAcknowledgedStatus:PASS
 /home/ruggero/Arduino/WaterPumpSwitch/tests/native/GigaSketchTests.cpp:335:testOwnerCanSendConfirmedTimeThroughGiga:PASS
@@ -37,7 +37,7 @@
 OK
 </system-out>
 	</testcase>
-	<testcase name="giga_touch_ui_tests" classname="giga_touch_ui_tests" time="0.00238349" status="run">
+	<testcase name="giga_touch_ui_tests" classname="giga_touch_ui_tests" time="0.00232817" status="run">
 		<properties/>
 		<system-out>/home/ruggero/Arduino/WaterPumpSwitch/tests/native/GigaTouchUiTests.cpp:480:testLandscapeRawTouchOpensSchedule:PASS
 /home/ruggero/Arduino/WaterPumpSwitch/tests/native/GigaTouchUiTests.cpp:481:testOutOfRangeTouchIsIgnored:PASS
@@ -51,7 +51,7 @@ OK
 [This part of the test output was removed since it exceeds the threshold of 1024 bytes.]
 </system-out>
 	</testcase>
-	<testcase name="opta_sketch_tests" classname="opta_sketch_tests" time="0.0030076" status="run">
+	<testcase name="opta_sketch_tests" classname="opta_sketch_tests" time="0.00298431" status="run">
 		<properties/>
 		<system-out>/home/ruggero/Arduino/WaterPumpSwitch/tests/native/OptaSketchTests.cpp:748:testStartsAccessPointAtStaticAddress:PASS
 /home/ruggero/Arduino/WaterPumpSwitch/tests/native/OptaSketchTests.cpp:749:testOwnerClockCorrectionReturnsAppliedOrRejected:PASS

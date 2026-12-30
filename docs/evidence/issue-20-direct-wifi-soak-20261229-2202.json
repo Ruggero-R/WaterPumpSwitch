@@ -1,0 +1,15 @@
+{
+  "start_utc": "2026-12-29T21:07:05+00:00",
+  "last_updated_utc": "2026-12-30T05:07:05+00:00",
+  "duration_seconds": 28800,
+  "elapsed_seconds": 28800,
+  "completed": true,
+  "port": "/dev/ttyACM1",
+  "command_reply_pairs_sent": 100,
+  "valid_reply_pairs": 100,
+  "valid_reply_percent": 100.0,
+  "live_status_lines": 580,
+  "stale_status_lines": 0,
+  "live_to_stale_transitions": 0,
+  "stale_to_live_transitions": 0
+}
