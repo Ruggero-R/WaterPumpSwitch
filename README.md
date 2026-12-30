@@ -10,35 +10,43 @@ disconnect the GIGA retries the Wi-Fi and TCP connections with bounded backoff.
 ## Touchscreen
 
 Use the GIGA Display Shield in landscape orientation with the USB connector on
-the right.
+the right. The touchscreen uses an Italian, high-contrast 800 × 480 layout.
 
 The home screen shows communication freshness, the last acknowledged relay
 command, pump-operation confirmation, recovery fault, clock trust, and the next
 scheduled transition. Values marked stale are not current. A relay command
 does not establish that the pump is operating.
 
-Choose **Schedule** to read a weekday from the Opta. Tap a period to edit it,
-or use **Add** or **Remove**; **Save** replaces that day's complete set only
-after confirmation. **Copy** replaces selected weekdays' complete sets after
-confirmation. Reload discards unsaved changes. If no valid schedule can be
+The arrow at the top left of a screen goes back.
+
+Choose **Programma** to read a weekday from the Opta. Days are shown
+Monday through Sunday. Tap a period to select it and tap it again to edit it
+using separate start and end steps with five-minute or one-hour adjustments.
+**Aggiungi** adds a period and
+**Rimuovi** removes the selected one; **Salva** replaces that day's complete set
+only after confirmation. **Copia...** opens the destination days, and
+**Sostituisci** on that screen replaces their complete sets.
+**Rileggi** discards unsaved changes. If no valid schedule can be
 read, the display warns before offering to initialize one; initialization can
 replace unavailable retained data. A lost connection requires a fresh read
 before further editing.
 
-Choose **Set clock** to enter local date and time, then review and confirm the
-value. The displayed entry is not automatically synchronized. Schedule and
+Choose **Orologio** or tap the clock on the home screen to enter local date
+and time in separate steps with the **-** and **+** buttons, then review and
+confirm the value. The displayed entry is not automatically synchronized. Schedule and
 clock changes are shown as Applying until the Opta acknowledges them. An
 accepted schedule change cancels an active override; saving the already
 accepted schedule leaves that override active. Rejections show a concise
 reason. If a result is unconfirmed, check the accepted state before retrying;
 writes are not automatically retried.
 
-Choose **Override** to request a temporary ON or OFF state. Duration can be
-selected from 5 minutes through 24 hours in 5-minute increments, with common
-shortcuts and a one-hour default. Alternatively, choose a local end time; the
+Choose **Manuale** to request a temporary ON or OFF state. Duration can be
+selected from 5 minutes through 24 hours in 5-minute increments, with
+shortcuts for 30 minutes and 1, 2, or 4 hours and a one-hour default.
+Alternatively, choose a local end time; the
 display resolves it to the next occurrence and shows the date and time before
-confirmation. Replacing an active override requires confirmation; **Cancel
-active** returns control to the weekly schedule. Override actions remain
+confirmation. Replacing an active manual command requires confirmation; **Annulla
+attiva** returns control to the weekly schedule. Override actions remain
 Applying until the Opta acknowledges them and show a concise rejection reason
 when rejected. Duration expires by elapsed time, while an end-time override
 expires when the local clock reaches or passes its resolved end. Overrides
