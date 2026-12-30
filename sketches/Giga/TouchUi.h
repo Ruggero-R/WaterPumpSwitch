@@ -59,6 +59,7 @@ private:
     bool schedule_loaded_;
     bool schedule_configured_;
     bool dirty_schedule_;
+    bool second_step_;
     uint8_t weekday_;
     uint8_t period_index_;
     uint8_t copy_targets_;

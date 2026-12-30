@@ -19,9 +19,10 @@ does not establish that the pump is operating.
 
 The arrow at the top left of a screen goes back.
 
-Choose **Fasce orarie** to read a weekday from the Opta. Days are shown
+Choose **Programma** to read a weekday from the Opta. Days are shown
 Monday through Sunday. Tap a period to select it and tap it again to edit it
-in steps of five minutes or one hour. **Aggiungi** adds a period and
+using separate start and end steps with five-minute or one-hour adjustments.
+**Aggiungi** adds a period and
 **Rimuovi** removes the selected one; **Salva** replaces that day's complete set
 only after confirmation. **Copia...** opens the destination days, and
 **Sostituisci** on that screen replaces their complete sets.
@@ -30,8 +31,9 @@ read, the display warns before offering to initialize one; initialization can
 replace unavailable retained data. A lost connection requires a fresh read
 before further editing.
 
-Choose **Orologio** to enter local date and time with the **-** and **+**
-buttons, then review and confirm the value. The displayed entry is not automatically synchronized. Schedule and
+Choose **Orologio** or tap the clock on the home screen to enter local date
+and time in separate steps with the **-** and **+** buttons, then review and
+confirm the value. The displayed entry is not automatically synchronized. Schedule and
 clock changes are shown as Applying until the Opta acknowledges them. An
 accepted schedule change cancels an active override; saving the already
 accepted schedule leaves that override active. Rejections show a concise

@@ -96,7 +96,7 @@ void testLandscapeRawTouchOpensSchedule() {
         "{\"v\":2,\"type\":\"get_schedule\",\"weekday\":1}",
         sent_frame.c_str());
     TEST_ASSERT_NOT_EQUAL(
-        std::string::npos, fake_display_text.find("Fasce orarie"));
+        std::string::npos, fake_display_text.find("Programma"));
     TEST_ASSERT_TRUE(hasIconLine(32, 20));
     const size_t monday = fake_display_text.find("Lun");
     const size_t tuesday = fake_display_text.find("Mar");
@@ -127,6 +127,10 @@ void testStitchHomeSeparatesRelayCommandAndPumpConfirmation() {
         std::string::npos, fake_display_text.find("Pompa: non confermata"));
     TEST_ASSERT_NOT_EQUAL(
         std::string::npos, fake_display_text.find("Manuale"));
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos, fake_display_text.find("Programma"));
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos, fake_display_text.find("Da programma"));
     bool large_clock = false;
     for (const FakeDisplayText& item : fake_display_text_items) {
         if (item.value == "10:00" && item.size == 3 && item.x >= 528) {
@@ -134,9 +138,8 @@ void testStitchHomeSeparatesRelayCommandAndPumpConfirmation() {
         }
     }
     TEST_ASSERT_TRUE(large_clock);
-    TEST_ASSERT_TRUE(hasIconLine(49, 414));
-    TEST_ASSERT_TRUE(hasIconLine(330, 414));
-    TEST_ASSERT_TRUE(hasIconLine(599, 414));
+    TEST_ASSERT_TRUE(hasIconLine(132, 414));
+    TEST_ASSERT_TRUE(hasIconLine(540, 414));
 }
 
 void testUntrustedClockIsNotDisplayedAsCurrent() {
@@ -184,7 +187,7 @@ void testOverrideRequiresAvailableSchedule() {
     live(ui, false,
         water_pump::RecoveryFaultStatus::persisted_state_unavailable);
 
-    tap(ui, 300, 410);
+    tap(ui, 500, 410);
 
     TEST_ASSERT_EQUAL_UINT32(0, sent_id);
     TEST_ASSERT_NOT_NULL(std::strstr(
@@ -196,11 +199,12 @@ void testHeldTouchDoesNotConfirmClock() {
     TouchUi ui(sendRequest);
     ui.begin();
     live(ui);
-    fake_touch_point = {69, 650};
+    fake_touch_point = {449, 650};
     fake_touch_pressed = true;
     ui.tick(test_now += 10);
     fake_touch_pressed = false;
     ui.tick(test_now += 150);
+    tap(ui, 580, 420);
     fake_touch_point = {59, 580};
     fake_touch_pressed = true;
     ui.tick(test_now += 10);
@@ -235,7 +239,8 @@ void testEditRequiresReadAndMatchingAcknowledgement() {
     TEST_ASSERT_EQUAL_UINT32(read_id, sent_id);
     reply(ui, read_id, day);
     tap(ui, 35, 150);
-    tap(ui, 310, 270);
+    tap(ui, 680, 250);
+    tap(ui, 580, 420);
     tap(ui, 580, 420);
     tap(ui, 600, 420);
     tap(ui, 580, 420);
@@ -268,16 +273,17 @@ void testPeriodEditorSeparatesStartAndEndControls() {
         "{\"v\":2,\"type\":\"schedule_day\",\"weekday\":1,"
         "\"configured\":true,\"periods\":[[\"08:00\",\"09:00\"]]}");
     tap(ui, 35, 150);
-    tap(ui, 310, 270);
-    tap(ui, 430, 270);
+    tap(ui, 680, 250);
+    tap(ui, 580, 420);
+    tap(ui, 80, 250);
 
     bool start_visible = false;
     bool end_visible = false;
     for (const FakeDisplayText& item : fake_display_text_items) {
-        if (item.value == "08:05" && item.x >= 20 && item.x < 385) {
+        if (item.value == "1. Inizio (Lun)   08:05") {
             start_visible = true;
         }
-        if (item.value == "08:00" && item.x >= 400 && item.x < 780) {
+        if (item.value == "2. Fine (Mar)   08:00") {
             end_visible = true;
         }
     }
@@ -290,6 +296,28 @@ void testPeriodEditorSeparatesStartAndEndControls() {
     TEST_ASSERT_EQUAL_STRING(
         "{\"v\":2,\"type\":\"schedule_edit\",\"weekday\":1,"
         "\"periods\":[[\"08:05\",\"08:00\"]]}", sent_frame.c_str());
+}
+
+void testPeriodTabsPreserveEditsAndAllowMidnightEnd() {
+    TouchUi ui(sendRequest);
+    ui.begin();
+    live(ui);
+    tap(ui, 40, 410);
+    reply(ui, sent_id,
+        "{\"v\":2,\"type\":\"schedule_day\",\"weekday\":1,"
+        "\"configured\":true,\"periods\":[[\"23:00\",\"23:55\"]]}");
+    tap(ui, 35, 150);
+    tap(ui, 600, 100);
+    tap(ui, 680, 250);
+    tap(ui, 100, 100);
+    tap(ui, 600, 100);
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, fake_display_text.find("24:00"));
+    tap(ui, 580, 420);
+    tap(ui, 600, 420);
+    tap(ui, 580, 420);
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"schedule_edit\",\"weekday\":1,"
+        "\"periods\":[[\"23:00\",\"24:00\"]]}", sent_frame.c_str());
 }
 
 void testRemoveDeletesTheSelectedPeriod() {
@@ -338,7 +366,9 @@ void testClockConfirmationComputesWeekday() {
     TouchUi ui(sendRequest);
     ui.begin();
     live(ui);
-    tap(ui, 650, 410);
+    tap(ui, 650, 30);
+    tap(ui, 580, 420);
+    TEST_ASSERT_EQUAL_UINT32(0, sent_id);
     tap(ui, 580, 420);
     TEST_ASSERT_EQUAL_UINT32(0, sent_id);
     tap(ui, 580, 420);
@@ -352,14 +382,48 @@ void testClockEditorChangesSelectedDateWithoutOverlappingSummary() {
     TouchUi ui(sendRequest);
     ui.begin();
     live(ui);
-    tap(ui, 650, 410);
-    tap(ui, 130, 200);
+    tap(ui, 650, 30);
+    tap(ui, 180, 310);
+    tap(ui, 580, 420);
     tap(ui, 580, 420);
     tap(ui, 580, 420);
     TEST_ASSERT_EQUAL_STRING(
         "{\"v\":2,\"type\":\"confirm_time\",\"year\":2026,"
         "\"month\":1,\"day\":2,\"weekday\":5,\"minute\":720}",
         sent_frame.c_str());
+}
+
+void testClockTabsPreserveDateAndTimeUntilConfirmation() {
+    TouchUi ui(sendRequest);
+    ui.begin();
+    live(ui);
+    tap(ui, 650, 30);
+    tap(ui, 180, 310);
+    tap(ui, 600, 100);
+    tap(ui, 650, 310);
+    tap(ui, 100, 100);
+    tap(ui, 580, 420);
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, fake_display_text.find("12:01"));
+    tap(ui, 580, 420);
+    TEST_ASSERT_EQUAL_UINT32(0, sent_id);
+    tap(ui, 580, 420);
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"confirm_time\",\"year\":2026,"
+        "\"month\":1,\"day\":2,\"weekday\":5,\"minute\":721}",
+        sent_frame.c_str());
+}
+
+void testClockRejectsInvalidDateBeforeReview() {
+    TouchUi ui(sendRequest);
+    ui.begin();
+    live(ui);
+    tap(ui, 650, 30);
+    for (int i = 0; i < 30; ++i) tap(ui, 180, 310);
+    tap(ui, 440, 310);
+    tap(ui, 580, 420);
+    TEST_ASSERT_EQUAL_UINT32(0, sent_id);
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos, fake_display_text.find("Inserisci una data valida"));
 }
 
 void testCopyReplacesOnlySelectedDestinationsAfterConfirmation() {
@@ -391,6 +455,7 @@ void testTimeoutAndLateAcknowledgementInvalidateSchedule() {
         "\"configured\":true,\"periods\":[]}";
     reply(ui, sent_id, day);
     tap(ui, 600, 160);
+    tap(ui, 580, 420);
     tap(ui, 580, 420);
     tap(ui, 600, 420);
     tap(ui, 580, 420);
@@ -425,8 +490,8 @@ void testDurationOverrideShowsPreviewAndRequiresConfirmation() {
     TouchUi ui(sendRequest);
     ui.begin();
     live(ui);
-    tap(ui, 300, 410);
-    tap(ui, 350, 100);
+    tap(ui, 500, 410);
+    tap(ui, 550, 100);
     tap(ui, 60, 230);
     tap(ui, 650, 420);
     TEST_ASSERT_EQUAL_STRING(
@@ -476,7 +541,7 @@ void testDurationOverrideShowsPreviewAndRequiresConfirmation() {
     TEST_ASSERT_NOT_EQUAL(applying_color, applied_color);
 
     live(ui, true);
-    tap(ui, 300, 410);
+    tap(ui, 500, 410);
     tap(ui, 650, 420);
     const uint32_t replacement_preview_id = sent_id;
     reply(ui, replacement_preview_id,
@@ -501,8 +566,8 @@ void testEndTimeOverridePreviewsNextOccurrenceAndCanBeCancelled() {
     TouchUi ui(sendRequest);
     ui.begin();
     live(ui);
-    tap(ui, 300, 410);
-    tap(ui, 350, 160);
+    tap(ui, 500, 410);
+    tap(ui, 550, 160);
     tap(ui, 60, 320);
     tap(ui, 60, 320);
     tap(ui, 650, 420);
@@ -542,7 +607,7 @@ void testEndTimeOverridePreviewsNextOccurrenceAndCanBeCancelled() {
          water_pump::ManualOverrideType::end_time,
          water_pump::OverrideMode::force_on,
          {2026, 12, 29, 2, 540}});
-    tap(ui, 300, 410);
+    tap(ui, 500, 410);
     tap(ui, 650, 30);
     TEST_ASSERT_EQUAL_STRING(
         "{\"v\":2,\"type\":\"cancel_override\"}", sent_frame.c_str());
@@ -626,7 +691,7 @@ void testDismissedReplacementDoesNotSendOrChangeOverride() {
     TouchUi ui(sendRequest);
     ui.begin();
     live(ui, true);
-    tap(ui, 300, 410);
+    tap(ui, 500, 410);
     tap(ui, 650, 420);
     reply(ui, sent_id,
         "{\"v\":2,\"type\":\"override_preview\",\"result\":\"READY\","
@@ -648,10 +713,13 @@ int main() {
     RUN_TEST(testHeldTouchDoesNotConfirmClock);
     RUN_TEST(testEditRequiresReadAndMatchingAcknowledgement);
     RUN_TEST(testPeriodEditorSeparatesStartAndEndControls);
+    RUN_TEST(testPeriodTabsPreserveEditsAndAllowMidnightEnd);
     RUN_TEST(testRemoveDeletesTheSelectedPeriod);
     RUN_TEST(testUnconfiguredScheduleNeedsExplicitInitialization);
     RUN_TEST(testClockConfirmationComputesWeekday);
     RUN_TEST(testClockEditorChangesSelectedDateWithoutOverlappingSummary);
+    RUN_TEST(testClockTabsPreserveDateAndTimeUntilConfirmation);
+    RUN_TEST(testClockRejectsInvalidDateBeforeReview);
     RUN_TEST(testCopyReplacesOnlySelectedDestinationsAfterConfirmation);
     RUN_TEST(testTimeoutAndLateAcknowledgementInvalidateSchedule);
     RUN_TEST(testPartialSendRemainsUnconfirmedAndBlocksAnotherRequest);

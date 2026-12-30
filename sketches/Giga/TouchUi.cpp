@@ -63,7 +63,10 @@ void text(GigaDisplay_GFX& display, int x, int y, const char* value,
     display.print(value);
 }
 
-enum class Icon { none, calendar, clock, adjust, warning, back, wifi, check };
+enum class Icon {
+    none, calendar, clock, adjust, warning, back, wifi, check,
+    bolt, add, remove, copy, save, heater
+};
 
 void icon(GigaDisplay_GFX& display, int x, int y, Icon symbol, uint16_t color) {
     switch (symbol) {
@@ -114,6 +117,38 @@ void icon(GigaDisplay_GFX& display, int x, int y, Icon symbol, uint16_t color) {
             display.drawLine(x + 9, y + 18, x + 21, y + 5, color);
             display.drawLine(x + 9, y + 19, x + 21, y + 6, color);
             break;
+        case Icon::bolt:
+            display.drawLine(x + 14, y + 2, x + 5, y + 14, color);
+            display.drawLine(x + 5, y + 14, x + 12, y + 14, color);
+            display.drawLine(x + 12, y + 14, x + 9, y + 22, color);
+            display.drawLine(x + 9, y + 22, x + 20, y + 10, color);
+            display.drawLine(x + 20, y + 10, x + 13, y + 10, color);
+            display.drawLine(x + 13, y + 10, x + 14, y + 2, color);
+            break;
+        case Icon::add:
+            display.drawLine(x + 12, y + 3, x + 12, y + 21, color);
+            display.drawLine(x + 3, y + 12, x + 21, y + 12, color);
+            break;
+        case Icon::remove:
+            display.drawRoundRect(x + 6, y + 6, 12, 16, 1, color);
+            display.drawLine(x + 4, y + 5, x + 20, y + 5, color);
+            display.drawLine(x + 9, y + 2, x + 15, y + 2, color);
+            break;
+        case Icon::copy:
+            display.drawRoundRect(x + 7, y + 7, 14, 15, 2, color);
+            display.drawLine(x + 3, y + 17, x + 3, y + 3, color);
+            display.drawLine(x + 3, y + 3, x + 17, y + 3, color);
+            break;
+        case Icon::save:
+            display.drawRoundRect(x + 3, y + 2, 18, 20, 2, color);
+            display.drawRoundRect(x + 7, y + 3, 10, 6, 1, color);
+            display.drawRoundRect(x + 7, y + 13, 10, 8, 1, color);
+            break;
+        case Icon::heater:
+            display.drawRoundRect(x + 4, y + 2, 16, 20, 3, color);
+            display.drawLine(x + 8, y + 7, x + 16, y + 7, color);
+            display.drawCircle(x + 12, y + 15, 3, color);
+            break;
         case Icon::none:
             break;
     }
@@ -121,20 +156,22 @@ void icon(GigaDisplay_GFX& display, int x, int y, Icon symbol, uint16_t color) {
 
 void button(GigaDisplay_GFX& display, int x, int y, int width, int height,
             const char* label, bool selected = false,
-            Icon symbol = Icon::none, uint16_t accent = primary) {
+            Icon symbol = Icon::none, uint16_t accent = primary,
+            bool soft_selected = false) {
     const int icon_width = symbol == Icon::none ? 0 : *label ? 32 : 24;
     const int length = static_cast<int>(strlen(label));
     const uint8_t size = length * 12 + icon_width > width - 8 ? 1 : 2;
     const int left = x + (width - icon_width - length * 6 * size) / 2;
-    const uint16_t ink = selected ? white
+    const uint16_t ink = selected ? soft_selected ? primary : white
         : accent == primary ? text_color : accent;
     display.fillRoundRect(
-        x, y, width, height, 7, selected ? accent : panel);
+        x, y, width, height, 7,
+        selected ? soft_selected ? primary_container : accent : panel);
     display.drawRoundRect(
         x, y, width, height, 7,
         selected || accent != primary ? accent : outline);
     icon(display, left, y + (height - 24) / 2, symbol,
-         selected ? white : accent);
+         selected && !soft_selected ? white : accent);
     text(display, left + icon_width, y + (height - 8 * size) / 2, label, size,
          ink);
 }
@@ -237,7 +274,8 @@ TouchUi::TouchUi(SendRequest send)
       last_touch_ms_(0),
       touch_ready_(false), touching_(false), redraw_(true),
       schedule_loaded_(false), schedule_configured_(false),
-      dirty_schedule_(false), weekday_(1), period_index_(0), copy_targets_(0),
+      dirty_schedule_(false), second_step_(false),
+      weekday_(1), period_index_(0), copy_targets_(0),
       override_mode_(OverrideMode::force_on),
       override_type_(ManualOverrideType::duration), override_minutes_(60),
       override_end_minute_(780), override_base_{},
@@ -687,7 +725,7 @@ void TouchUi::draw() {
         const bool bypass =
             snapshot_.bypass_status != MaintenanceBypassStatus::none;
         const bool fault = snapshot_.fault != RecoveryFaultStatus::none;
-        icon(display_, 16, 20, bypass ? Icon::warning : Icon::clock,
+        icon(display_, 16, 20, bypass ? Icon::warning : Icon::heater,
              bypass ? error_color : primary);
         text(display_, 52, 20, bypass ? "Manutenzione" : "Acqua Calda", 3,
              text_color);
@@ -788,7 +826,7 @@ void TouchUi::draw() {
             const bool on = status_.has_acknowledged_status &&
                 status_.relay_command == RelayCommand::on;
 
-            card(display_, 12, top, 320, height, fill, border);
+            card(display_, 12, top, 776, height, fill, border);
             text(display_, 30, top + 16,
                  stale_status ? "Rele Opta (dato vecchio)" : "Rele Opta", 2,
                  soft);
@@ -803,81 +841,59 @@ void TouchUi::draw() {
                  155 - static_cast<int>(strlen(relay)) * 3 * relay_size,
                  top + 90 - 4 * relay_size, relay, relay_size,
                  on && !stale_status ? on_success_container : ink);
-            text(display_, 30, top + 150,
+            text(display_, 320, top + 20,
                  !status_.has_acknowledged_status ? "Nessun dato Opta" :
                  stale_status ? "Stato attuale ignoto" :
                  fault ? "Guasto: ultimo comando" :
                  snapshot_.override_type != ManualOverrideType::none
-                     ? "Manuale attivo" : "Da fasce orarie",
+                     ? "Manuale attivo" : "Da programma",
                  2, ink);
             const bool pump_confirmed =
                 snapshot_.pump_operation ==
                 PumpOperationConfirmation::confirmed_by_independent_evidence;
-            text(display_, 30, top + 182,
+            text(display_, 30, top + 150,
                 !status_.has_acknowledged_status ? "Pompa: sconosciuta" :
                 stale_status ? "Pompa: Non aggiornato" :
                 pump_confirmed ? "Pompa: confermata" : "Pompa: non confermata",
                 2, pump_confirmed && !stale_status ? success : warning);
 
-            const int half = (height - 10) / 2;
-            const int lower = top + half + 10;
-            card(display_, 344, top, 444, half, fill, border);
-            card(display_, 344, lower, 444, half, fill, border);
-            text(display_, 362, top + 16, "Prossimo cambio", 2, soft);
+            text(display_, 320, top + 58, "Prossimo cambio", 2, soft);
             if (!status_.has_acknowledged_status) {
-                text(display_, 362, top + 56, "Sconosciuto", 3, ink);
+                text(display_, 320, top + 84, "Sconosciuto", 2, ink);
             } else if (!snapshot_.next_transition.has_transition) {
-                text(display_, 362, top + 56, "Nessuno", 3, ink);
+                text(display_, 320, top + 84, "Nessuno", 2, ink);
             } else {
                 const CalendarClock& next = snapshot_.next_transition.clock;
-                text(display_, 362, top + 56,
+                snprintf(line, sizeof(line), "%s %s %02u/%02u %02u:%02u%s",
                     snapshot_.next_transition.relay_command == RelayCommand::on
-                        ? "ON" : "OFF", 4, ink);
-                snprintf(line, sizeof(line), "%02u:%02u",
-                    next.minute_of_day / 60, next.minute_of_day % 60);
-                text(display_, 646, top + 30, line, 4,
-                     stale_status ? on_stale_container : primary);
-                if (snapshot_.has_current_clock &&
-                    next.year == snapshot_.current_clock.year &&
-                    next.month == snapshot_.current_clock.month &&
-                    next.day == snapshot_.current_clock.day) {
-                    snprintf(line, sizeof(line), "Oggi");
-                } else {
-                    snprintf(line, sizeof(line), "%s %02u/%02u",
-                        weekdayName(
-                            weekdayOf(next.year, next.month, next.day)),
-                        next.day, next.month);
-                }
-                text(display_, 646, top + 72, line, 2, soft);
+                        ? "ON" : "OFF",
+                    weekdayName(weekdayOf(next.year, next.month, next.day)),
+                    next.day, next.month, next.minute_of_day / 60,
+                    next.minute_of_day % 60, stale_status ? "?" : "");
+                text(display_, 320, top + 84, line, 2, ink);
             }
-            text(display_, 362, lower + 16, "Manuale", 2, soft);
+            text(display_, 320, top + 122, "Manuale", 2, soft);
             if (!status_.has_acknowledged_status) {
-                text(display_, 362, lower + 56, "Sconosciuto", 3, ink);
+                text(display_, 320, top + 148, "Sconosciuto", 2, ink);
             } else if (snapshot_.override_type == ManualOverrideType::none) {
-                text(display_, 362, lower + 56, "Nessuna", 3, ink);
-                text(display_, 646, lower + 60, "Automatico", 2, soft);
+                text(display_, 320, top + 148, "Nessuna", 2, ink);
             } else {
                 const CalendarClock& end = snapshot_.override_end;
-                snprintf(line, sizeof(line), "%s fino %02u:%02u",
+                snprintf(line, sizeof(line), "%s fino %s %02u/%02u %02u:%02u%s",
                     snapshot_.override_mode == OverrideMode::force_on
                         ? "ON" : "OFF",
-                    end.minute_of_day / 60, end.minute_of_day % 60);
-                text(display_, 362, lower + 56, line, 3,
-                     stale_status ? on_stale_container : warning);
-                snprintf(line, sizeof(line), "%s %02u/%02u",
                     weekdayName(weekdayOf(end.year, end.month, end.day)),
-                    end.day, end.month);
-                text(display_, 646, lower + 60, line, 2, soft);
+                    end.day, end.month, end.minute_of_day / 60,
+                    end.minute_of_day % 60, stale_status ? "?" : "");
+                text(display_, 320, top + 148, line, 2,
+                     stale_status ? on_stale_container : warning);
             }
         }
-        button(display_, 12, 398, 250, 56, "Fasce orarie",
+        button(display_, 12, 398, 380, 56, "Programma",
                !fault && !bypass, Icon::calendar);
-        button(display_, 275, 398, 250, 56, "Manuale", false,
-               Icon::adjust);
-        button(display_, 538, 398, 250, 56, "Orologio", fault && !bypass,
-               Icon::clock);
+        button(display_, 408, 398, 380, 56, "Manuale", false, Icon::bolt);
     } else if (page_ == Page::schedule) {
-        header("Fasce orarie", dirty_schedule_ ? 480 : 640);
+        header("Programma", dirty_schedule_ ? 480 : 640);
         if (dirty_schedule_) {
             chip(display_, 640, "Non salvato", warning_container,
                  on_warning_container);
@@ -921,17 +937,21 @@ void TouchUi::draw() {
             snprintf(line, sizeof(line),
                 "%u / 4 fasce - Sovrapposte = ON unico", day_.period_count);
             text(display_, 24, 376, line, 2, muted);
-            button(display_, 568, 132, 220, 60, "Aggiungi");
-            button(display_, 568, 204, 220, 60, "Rimuovi", false, Icon::none,
+            button(display_, 568, 132, 220, 60, "Aggiungi", false, Icon::add);
+            button(display_, 568, 204, 220, 60, "Rimuovi", false, Icon::remove,
                    error_color);
         }
-        button(display_, 12, 398, 220, 56, "Copia...");
+        button(display_, 12, 398, 220, 56, "Copia...", false, Icon::copy);
         snprintf(line, sizeof(line), "Salva %s", weekdayName(weekday_));
-        button(display_, 568, 398, 220, 56, line, dirty_schedule_);
+        button(display_, 568, 398, 220, 56, line, dirty_schedule_, Icon::save);
     } else if (page_ == Page::period) {
         const bool overnight = period_.end_minute < period_.start_minute;
-        snprintf(line, sizeof(line), "Fascia %u - %s", period_index_ + 1,
-                 full_weekdays[weekday_ % 7]);
+        if (!live_status && overnight) {
+            snprintf(line, sizeof(line), "Fascia %u", period_index_ + 1);
+        } else {
+            snprintf(line, sizeof(line), "Fascia %u - %s", period_index_ + 1,
+                     full_weekdays[weekday_ % 7]);
+        }
         header(line, overnight ? 530 : 788);
         if (overnight) {
             snprintf(line, sizeof(line), "Notturna: %s > %s",
@@ -939,36 +959,39 @@ void TouchUi::draw() {
                 weekdayName(static_cast<uint8_t>((weekday_ + 1) % 7)));
             chip(display_, 788, line, warning_container, on_warning_container);
         }
-        card(display_, 20, 136, 365, 204, panel, outline_variant);
-        card(display_, 400, 136, 380, 204,
-            overnight ? warning_container : panel,
-            overnight ? warning : outline_variant);
-        snprintf(line, sizeof(line), "Inizio (%s)", weekdayName(weekday_));
-        text(display_, 40, 152, line, 2, muted);
-        snprintf(line, sizeof(line), "Fine (%s)",
-                 weekdayName(static_cast<uint8_t>(
-                     (weekday_ + (overnight ? 1 : 0)) % 7)));
-        text(display_, 420, 152, line, 2, muted);
-        snprintf(line, sizeof(line), "%02u:%02u",
+        snprintf(line, sizeof(line), "1. Inizio (%s)   %02u:%02u",
+                 weekdayName(weekday_),
                  period_.start_minute / 60, period_.start_minute % 60);
-        text(display_, 245, 180, line, 3, primary);
-        snprintf(line, sizeof(line), "%02u:%02u",
+        button(display_, 20, 76, 370, 56, line, !second_step_,
+               Icon::none, primary, true);
+        snprintf(line, sizeof(line), "2. Fine (%s)   %02u:%02u",
+                 weekdayName(static_cast<uint8_t>(
+                     (weekday_ + (overnight ? 1 : 0)) % 7)),
                  period_.end_minute / 60, period_.end_minute % 60);
-        text(display_, 625, 180, line, 3, primary);
-        for (int column = 0; column < 2; ++column) {
-            const int x = column == 0 ? 40 : 420;
-            text(display_, x, 220, "Ore", 2, muted);
-            text(display_, x + 180, 220, "Minuti", 2, muted);
-            button(display_, x, 248, 75, 56, "-1 H");
-            button(display_, x + 80, 248, 75, 56, "+1 H");
-            button(display_, x + 180, 248, 75, 56, "-5");
-            button(display_, x + 260, 248, 75, 56, "+5");
-        }
+        button(display_, 410, 76, 370, 56, line, second_step_,
+               Icon::none, primary, true);
+        card(display_, 20, 144, 760, 196, panel, primary);
+        const uint16_t value = second_step_ ? period_.end_minute
+                                            : period_.start_minute;
+        text(display_, 160, 170, "Ore", 2, muted);
+        text(display_, 535, 170, "Minuti", 2, muted);
+        button(display_, 56, 220, 72, 60, "-");
+        snprintf(line, sizeof(line), "%02u", value / 60);
+        text(display_, 156, 234, line, 4, primary);
+        button(display_, 240, 220, 72, 60, "+");
+        text(display_, 385, 234, ":", 4, muted);
+        button(display_, 460, 220, 72, 60, "-");
+        snprintf(line, sizeof(line), "%02u", value % 60);
+        text(display_, 556, 234, line, 4, primary);
+        button(display_, 660, 220, 72, 60, "+");
         text(display_, 24, 362,
              "24:00 valido come fine. Orari uguali o 24 ore: non validi.",
              2, muted);
-        button(display_, 28, 398, 190, 56, "Annulla");
-        button(display_, 570, 398, 190, 56, "Applica", true);
+        button(display_, 28, 398, 190, 56,
+               second_step_ ? "Inizio" : "Annulla", false, Icon::back);
+        button(display_, 570, 398, 190, 56,
+               second_step_ ? "Applica" : "Avanti", true,
+               second_step_ ? Icon::check : Icon::none);
     } else if (page_ == Page::copy) {
         snprintf(line, sizeof(line), "Copia fasce di %s",
                  weekdayName(weekday_));
@@ -1013,49 +1036,43 @@ void TouchUi::draw() {
              clock_trusted ? "Confermato" : "Non confermato",
              clock_trusted ? success_container : warning_container,
              clock_trusted ? on_success_container : on_warning_container);
-        card(display_, 12, 72, 468, 316, panel, outline_variant);
-        card(display_, 492, 72, 296, 316, panel, outline_variant);
+        snprintf(line, sizeof(line), "1. Data   %02u/%02u/%04u",
+                 clock_.day, clock_.month, clock_.year);
+        button(display_, 20, 76, 370, 56, line, !second_step_,
+               Icon::none, primary, true);
+        snprintf(line, sizeof(line), "2. Ora   %02u:%02u",
+                 clock_.minute_of_day / 60, clock_.minute_of_day % 60);
+        button(display_, 410, 76, 370, 56, line, second_step_,
+               Icon::none, primary, true);
         const char* date_labels[] = {"Giorno", "Mese", "Anno"};
         const unsigned int date[] = {clock_.day, clock_.month, clock_.year};
-        for (uint8_t i = 0; i < 3; ++i) {
-            const int x = 20 + i * 152;
-            card(display_, x, 80, 148, 164, surface_container, outline_variant);
-            text(display_, x + 14, 90, date_labels[i], 2, muted);
+        for (uint8_t i = 0; !second_step_ && i < 3; ++i) {
+            const int x = 20 + i * 257;
+            card(display_, x, 144, 246, 224, panel, outline_variant);
+            text(display_, x + 18, 160, date_labels[i], 2, muted);
             snprintf(line, sizeof(line), i == 2 ? "%04u" : "%02u", date[i]);
-            text(display_, x + 14, 126, line, 3, text_color);
-            button(display_, x + 8, 172, 62, 62, "-");
-            button(display_, x + 78, 172, 62, 62, "+");
+            text(display_, x + 82, 205, line, 4, text_color);
+            button(display_, x + 42, 284, 64, 60, "-");
+            button(display_, x + 140, 284, 64, 60, "+");
         }
         const unsigned int time[] = {
             static_cast<unsigned int>(clock_.minute_of_day / 60),
             static_cast<unsigned int>(clock_.minute_of_day % 60)
         };
-        for (uint8_t i = 0; i < 2; ++i) {
-            const int x = 20 + i * 228;
-            card(display_, x, 256, 224, 124, surface_container,
-                 outline_variant);
-            text(display_, x + 14, 268, i == 0 ? "Ore" : "Min", 2, muted);
+        for (uint8_t i = 0; second_step_ && i < 2; ++i) {
+            const int x = 20 + i * 390;
+            card(display_, x, 144, 370, 224, panel, outline_variant);
+            text(display_, x + 156, 160, i == 0 ? "Ore" : "Minuti", 2, muted);
             snprintf(line, sizeof(line), "%02u", time[i]);
-            text(display_, x + 14, 310, line, 4, text_color);
-            button(display_, x + 80, 298, 66, 70, "-");
-            button(display_, x + 150, 298, 66, 70, "+");
+            text(display_, x + 160, 205, line, 4, text_color);
+            button(display_, x + 80, 284, 64, 60, "-");
+            button(display_, x + 226, 284, 64, 60, "+");
         }
-        text(display_, 508, 86, "Da confermare", 2, primary);
-        snprintf(line, sizeof(line), "%02u/%02u/%04u",
-            clock_.day, clock_.month, clock_.year);
-        text(display_, 508, 122, line, 3, muted);
-        snprintf(line, sizeof(line), "%02u:%02u",
-            clock_.minute_of_day / 60, clock_.minute_of_day % 60);
-        text(display_, 508, 162, line, 5, text_color);
-        card(display_, 500, 226, 280, 154, warning_container, warning);
-        text(display_, 514, 244, "Ora legale manuale", 2,
-             on_warning_container);
-        text(display_, 514, 290, "Puo' cambiare subito", 2,
-             on_warning_container);
-        text(display_, 514, 320, "lo stato del rele'.", 2,
-             on_warning_container);
-        button(display_, 28, 398, 190, 56, "Annulla");
-        button(display_, 500, 398, 260, 56, "Conferma orologio", true);
+        text(display_, 290, 420, "Ora legale manuale", 2, muted);
+        button(display_, 28, 398, 190, 56,
+               second_step_ ? "Data" : "Annulla", false, Icon::back);
+        button(display_, 500, 398, 260, 56,
+               second_step_ ? "Conferma orologio" : "Avanti - Ora", true);
     } else if (page_ == Page::override) {
         const bool active =
             snapshot_.override_type != ManualOverrideType::none;
@@ -1064,47 +1081,43 @@ void TouchUi::draw() {
             button(display_, 588, 8, 200, 48, "Annulla attiva", false,
                    Icon::none, warning);
         }
-        button(display_, 12, 72, 222, 56, "Richiedi ON",
+        button(display_, 12, 72, 382, 56, "ON",
                override_mode_ == OverrideMode::force_on);
-        button(display_, 246, 72, 222, 56, "Richiedi OFF",
+        button(display_, 406, 72, 382, 56, "OFF",
                override_mode_ == OverrideMode::force_off);
-        button(display_, 12, 138, 222, 50, "Durata",
-               override_type_ == ManualOverrideType::duration);
-        button(display_, 246, 138, 222, 50, "Ora di fine",
-               override_type_ == ManualOverrideType::end_time);
-        card(display_, 12, 198, 456, 190, panel, outline_variant);
+        card(display_, 12, 136, 776, 252, panel, outline_variant);
+        button(display_, 20, 144, 374, 50, "Durata",
+               override_type_ == ManualOverrideType::duration,
+               Icon::none, primary, true);
+        button(display_, 406, 144, 374, 50, "Ora di fine",
+               override_type_ == ManualOverrideType::end_time,
+               Icon::none, primary, true);
         if (override_type_ == ManualOverrideType::duration) {
             const char* shortcuts[] = {"30 min", "1 ora", "2 ore", "4 ore"};
             for (uint8_t i = 0; i < 4; ++i) {
-                button(display_, 20 + i * 111, 208, 107, 60, shortcuts[i],
+                button(display_, 20 + i * 192, 208, 184, 50, shortcuts[i],
                        override_minutes_ == (i == 0 ? 30 : 60 << (i - 1)));
             }
-            button(display_, 100, 290, 72, 66, "-");
+            button(display_, 200, 290, 72, 66, "-");
             snprintf(line, sizeof(line), "%02u:%02u",
                      override_minutes_ / 60, override_minutes_ % 60);
-            text(display_, 196, 307, line, 4, text_color);
-            button(display_, 340, 290, 72, 66, "+");
-            text(display_, 174, 366, "Passo 5 min", 2, muted);
+            text(display_, 340, 307, line, 4, text_color);
+            button(display_, 528, 290, 72, 66, "+");
+            text(display_, 330, 366, "Passo 5 min", 2, muted);
         } else {
             snprintf(line, sizeof(line), "%02u:%02u",
                      override_end_minute_ / 60,
                      override_end_minute_ % 60);
-            text(display_, 165, 224, line, 5, primary);
+            text(display_, 325, 220, line, 5, primary);
             const char* steps[] = {"-1 ora", "-5 min", "+5 min", "+1 ora"};
             for (uint8_t i = 0; i < 4; ++i) {
-                button(display_, 20 + i * 111, 290, 107, 66, steps[i]);
+                button(display_, 20 + i * 192, 290, 184, 66, steps[i]);
             }
         }
-        card(display_, 480, 72, 308, 316, panel, primary);
-        text(display_, 500, 92, "Fine prevista (Opta)", 2, primary);
-        text(display_, 500, 150, "L'Opta calcola la", 2, text_color);
-        text(display_, 500, 176, "fine: la vedrai", 2, text_color);
-        text(display_, 500, 202, "prima di inviare.", 2, text_color);
-        text(display_, 500, 324, "Si azzera al", 2, muted);
-        text(display_, 500, 350, "riavvio Opta", 2, muted);
+        button(display_, 28, 398, 190, 56, "Annulla", false, Icon::back);
         button(display_, 500, 398, 288, 56,
                override_mode_ == OverrideMode::force_on
-                   ? "Invia comando ON" : "Invia comando OFF", true);
+                   ? "Verifica ON" : "Verifica OFF", true, Icon::bolt);
     } else if (page_ == Page::confirm_override) {
         const bool active =
             snapshot_.override_type != ManualOverrideType::none;
@@ -1137,7 +1150,7 @@ void TouchUi::draw() {
                    Icon::none, warning);
         } else {
             text(display_, 32, 140, "Nessun comando manuale", 2, text_color);
-            text(display_, 32, 170, "Segue fasce orarie", 2, muted);
+            text(display_, 32, 170, "Segue programma", 2, muted);
         }
         text(display_, 432, 92, "Nuova richiesta", 2, primary);
         text(display_, 432, 130,
@@ -1160,9 +1173,10 @@ void TouchUi::draw() {
         text(display_, 432, 350, "Si azzera al riavvio", 2, warning);
         button(display_, 28, 398, 190, 56, "Annulla");
         button(display_, 500, 398, 288, 56,
-               active ? "Sostituisci" : "Conferma comando manuale", true);
+               active ? "Sostituisci" : "Conferma comando manuale", true,
+               Icon::check, active ? error_color : primary);
     } else if (page_ == Page::confirm_initialize) {
-        header("Fasce non leggibili", 572);
+        header("Programma", 572);
         chip(display_, 788, "Dati non validi", error_container,
              on_error_container);
         card(display_, 12, 76, 376, 306, panel, primary);
@@ -1200,7 +1214,7 @@ void TouchUi::draw() {
                 clock_.minute_of_day / 60, clock_.minute_of_day % 60);
             text(display_, 40, 110, line, 4, primary);
             text(display_, 40, 190,
-                 "L'orologio Opta guida le fasce orarie.", 2, muted);
+                 "L'orologio Opta guida il programma.", 2, muted);
             text(display_, 40, 236,
                  "La conferma puo' cambiare subito il rele'.", 2, warning);
         }
@@ -1228,14 +1242,14 @@ void TouchUi::press(int x, int y) {
                 MaintenanceBypassStatus::removal_pending_ack &&
             inside(x, y, 250, 300, 300, 60)) {
             sendAcknowledgeBypass();
-        } else if (inside(x, y, 12, 398, 250, 56)) {
+        } else if (inside(x, y, 12, 398, 380, 56)) {
             if (snapshot_.bypass_status != MaintenanceBypassStatus::none) {
                 message("Esclusione manutenzione: programmazione non disponibile.");
                 return;
             }
             page_ = Page::schedule;
             openDay(weekday_);
-        } else if (inside(x, y, 275, 398, 250, 56)) {
+        } else if (inside(x, y, 408, 398, 380, 56)) {
             if (snapshot_.bypass_status == MaintenanceBypassStatus::active) {
                 message("Esclusione manutenzione: comando manuale non disponibile.");
                 return;
@@ -1259,7 +1273,8 @@ void TouchUi::press(int x, int y) {
             override_end_minute_ = static_cast<uint16_t>(
                 (snapshot_.current_clock.minute_of_day + 60) % 1440);
             page_ = Page::override;
-        } else if (inside(x, y, 538, 398, 250, 56)) {
+        } else if (inside(x, y, 528, 6, 260, 52)) {
+            second_step_ = false;
             page_ = Page::clock;
         }
         return;
@@ -1281,6 +1296,7 @@ void TouchUi::press(int x, int y) {
                     // First tap selects, a tap on the selected row edits it.
                     if (i == period_index_) {
                         period_ = day_.periods[i];
+                        second_step_ = false;
                         page_ = Page::period;
                     } else {
                         period_index_ = i;
@@ -1303,6 +1319,7 @@ void TouchUi::press(int x, int y) {
             } else {
                 period_index_ = day_.period_count;
                 period_ = {480, 540};
+                second_step_ = false;
                 page_ = Page::period;
             }
         } else if (inside(x, y, 568, 204, 220, 60) && schedule_loaded_ &&
@@ -1330,19 +1347,29 @@ void TouchUi::press(int x, int y) {
         return;
     }
     if (page_ == Page::period) {
-        for (uint8_t column = 0; column < 2; ++column) {
-            const int left = column == 0 ? 40 : 420;
-            uint16_t& value = column == 0 ? period_.start_minute : period_.end_minute;
-            const uint16_t limit = column == 0 ? 1439 : 1440;
-            if (inside(x, y, left, 248, 75, 56)) value = adjustMinute(value, -60, limit);
-            if (inside(x, y, left + 80, 248, 75, 56)) value = adjustMinute(value, 60, limit);
-            if (inside(x, y, left + 180, 248, 75, 56)) value = adjustMinute(value, -5, limit);
-            if (inside(x, y, left + 260, 248, 75, 56)) value = adjustMinute(value, 5, limit);
-        }
-        if (back || inside(x, y, 28, 398, 190, 56)) {
+        uint16_t& value = second_step_ ? period_.end_minute : period_.start_minute;
+        const uint16_t limit = second_step_ ? 1440 : 1439;
+        if (inside(x, y, 20, 76, 370, 56)) second_step_ = false;
+        else if (inside(x, y, 410, 76, 370, 56)) second_step_ = true;
+        else if (inside(x, y, 56, 220, 72, 60)) value = adjustMinute(value, -60, limit);
+        else if (inside(x, y, 240, 220, 72, 60)) value = adjustMinute(value, 60, limit);
+        else if (inside(x, y, 460, 220, 72, 60)) value = adjustMinute(value, -5, limit);
+        else if (inside(x, y, 660, 220, 72, 60)) value = adjustMinute(value, 5, limit);
+        else if (back) {
             if (period_index_ >= day_.period_count) period_index_ = 0;
             page_ = Page::schedule;
+        } else if (inside(x, y, 28, 398, 190, 56)) {
+            if (second_step_) {
+                second_step_ = false;
+            } else {
+                if (period_index_ >= day_.period_count) period_index_ = 0;
+                page_ = Page::schedule;
+            }
         } else if (inside(x, y, 570, 398, 190, 56)) {
+            if (!second_step_) {
+                second_step_ = true;
+                return;
+            }
             ScheduleRequest candidate = day_;
             candidate.periods[period_index_] = period_;
             if (period_index_ == candidate.period_count) ++candidate.period_count;
@@ -1377,10 +1404,12 @@ void TouchUi::press(int x, int y) {
         const auto wrap = [](int value, int change, int count) {
             return (value + change + count) % count;
         };
-        for (uint8_t i = 0; i < 3; ++i) {
-            const int left = 20 + i * 152;
-            const int change = inside(x, y, left + 8, 172, 62, 62) ? -1 :
-                inside(x, y, left + 78, 172, 62, 62) ? 1 : 0;
+        if (inside(x, y, 20, 76, 370, 56)) second_step_ = false;
+        else if (inside(x, y, 410, 76, 370, 56)) second_step_ = true;
+        for (uint8_t i = 0; !second_step_ && i < 3; ++i) {
+            const int left = 20 + i * 257;
+            const int change = inside(x, y, left + 42, 284, 64, 60) ? -1 :
+                inside(x, y, left + 140, 284, 64, 60) ? 1 : 0;
             if (!change) continue;
             if (i == 0) {
                 clock_.day = 1 + wrap(clock_.day - 1, change, 31);
@@ -1390,10 +1419,10 @@ void TouchUi::press(int x, int y) {
                 clock_.year = 2026 + adjustMinute(clock_.year - 2026, change, 74);
             }
         }
-        for (uint8_t i = 0; i < 2; ++i) {
-            const int left = 20 + i * 228;
-            const int change = inside(x, y, left + 80, 298, 66, 70) ? -1 :
-                inside(x, y, left + 150, 298, 66, 70) ? 1 : 0;
+        for (uint8_t i = 0; second_step_ && i < 2; ++i) {
+            const int left = 20 + i * 390;
+            const int change = inside(x, y, left + 80, 284, 64, 60) ? -1 :
+                inside(x, y, left + 226, 284, 64, 60) ? 1 : 0;
             if (!change) continue;
             int hour = clock_.minute_of_day / 60;
             int minute = clock_.minute_of_day % 60;
@@ -1401,29 +1430,34 @@ void TouchUi::press(int x, int y) {
             else minute = wrap(minute, change, 60);
             clock_.minute_of_day = static_cast<uint16_t>(hour * 60 + minute);
         }
-        if (back || inside(x, y, 28, 398, 190, 56)) {
+        if (back) {
             page_ = Page::home;
+        } else if (inside(x, y, 28, 398, 190, 56)) {
+            if (second_step_) second_step_ = false;
+            else page_ = Page::home;
         } else if (inside(x, y, 500, 398, 260, 56)) {
-            if (validDate(clock_)) page_ = Page::confirm_clock;
-            else message("Inserisci una data valida tra il 2026 e il 2100.");
+            if (!validDate(clock_)) {
+                message("Inserisci una data valida tra il 2026 e il 2100.");
+            } else if (!second_step_) second_step_ = true;
+            else page_ = Page::confirm_clock;
         }
         return;
     }
     if (page_ == Page::override) {
         const bool duration = override_type_ == ManualOverrideType::duration;
-        if (inside(x, y, 12, 72, 222, 56)) {
+        if (inside(x, y, 12, 72, 382, 56)) {
             override_mode_ = OverrideMode::force_on;
-        } else if (inside(x, y, 246, 72, 222, 56)) {
+        } else if (inside(x, y, 406, 72, 382, 56)) {
             override_mode_ = OverrideMode::force_off;
-        } else if (inside(x, y, 12, 138, 222, 50)) {
+        } else if (inside(x, y, 20, 144, 374, 50)) {
             override_type_ = ManualOverrideType::duration;
-        } else if (inside(x, y, 246, 138, 222, 50)) {
+        } else if (inside(x, y, 406, 144, 374, 50)) {
             override_type_ = ManualOverrideType::end_time;
-        } else if (duration && inside(x, y, 100, 290, 72, 66)) {
+        } else if (duration && inside(x, y, 200, 290, 72, 66)) {
             if (override_minutes_ > 5) override_minutes_ -= 5;
-        } else if (duration && inside(x, y, 340, 290, 72, 66)) {
+        } else if (duration && inside(x, y, 528, 290, 72, 66)) {
             if (override_minutes_ < 1440) override_minutes_ += 5;
-        } else if (back) {
+        } else if (back || inside(x, y, 28, 398, 190, 56)) {
             page_ = Page::home;
         } else if (snapshot_.override_type != ManualOverrideType::none &&
                    inside(x, y, 588, 8, 200, 48)) {
@@ -1439,10 +1473,10 @@ void TouchUi::press(int x, int y) {
             sendOverridePreview();
         } else {
             for (uint8_t i = 0; i < 4; ++i) {
-                if (duration && inside(x, y, 20 + i * 111, 208, 107, 60)) {
+                if (duration && inside(x, y, 20 + i * 192, 208, 184, 50)) {
                     override_minutes_ = i == 0 ? 30 : 60 << (i - 1);
                 } else if (!duration &&
-                           inside(x, y, 20 + i * 111, 290, 107, 66)) {
+                           inside(x, y, 20 + i * 192, 290, 184, 66)) {
                     const int steps[] = {-60, -5, 5, 60};
                     override_end_minute_ = static_cast<uint16_t>(
                         (override_end_minute_ + 1440 + steps[i]) % 1440);
