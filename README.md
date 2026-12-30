@@ -42,7 +42,8 @@ writes are not automatically retried.
 
 Choose **Manuale** to request a temporary ON or OFF state. Duration can be
 selected from 5 minutes through 24 hours in 5-minute increments, with
-shortcuts for 30 minutes and 1, 2, or 4 hours and a one-hour default. Alternatively, choose a local end time; the
+shortcuts for 30 minutes and 1, 2, or 4 hours and a one-hour default.
+Alternatively, choose a local end time; the
 display resolves it to the next occurrence and shows the date and time before
 confirmation. Replacing an active manual command requires confirmation; **Annulla
 attiva** returns control to the weekly schedule. Override actions remain

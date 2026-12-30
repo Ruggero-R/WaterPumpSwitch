@@ -85,6 +85,13 @@ bool hasIconLine(int x, int y) {
     return false;
 }
 
+bool hasDisplayText(const char* value) {
+    for (const FakeDisplayText& item : fake_display_text_items) {
+        if (item.value == value) return true;
+    }
+    return false;
+}
+
 void testLandscapeRawTouchOpensSchedule() {
     TouchUi ui(sendRequest);
     ui.begin();
@@ -492,7 +499,7 @@ void testDurationOverrideShowsPreviewAndRequiresConfirmation() {
     live(ui);
     tap(ui, 500, 410);
     tap(ui, 550, 100);
-    tap(ui, 60, 230);
+    tap(ui, 60, 320);
     tap(ui, 650, 420);
     TEST_ASSERT_EQUAL_STRING(
         "{\"v\":2,\"type\":\"preview_override\",\"mode\":\"OFF\","
@@ -504,12 +511,12 @@ void testDurationOverrideShowsPreviewAndRequiresConfirmation() {
     reply(ui, first_preview_id,
         "{\"v\":2,\"type\":\"override_preview\",\"result\":\"READY\","
         "\"end_year\":2026,\"end_month\":12,\"end_day\":28,"
-        "\"end_weekday\":1,\"end_minute\":615}");
+        "\"end_weekday\":1,\"end_minute\":630}");
     ui.tick(++test_now);
     TEST_ASSERT_NOT_EQUAL(
         std::string::npos, fake_display_text.find("Fino al 28/12/2026"));
     TEST_ASSERT_NOT_EQUAL(
-        std::string::npos, fake_display_text.find("alle 10:15"));
+        std::string::npos, fake_display_text.find("alle 10:30"));
 
     tap(ui, 100, 420);
     TEST_ASSERT_EQUAL_UINT32(first_preview_id, sent_id);
@@ -518,7 +525,7 @@ void testDurationOverrideShowsPreviewAndRequiresConfirmation() {
     reply(ui, second_preview_id,
         "{\"v\":2,\"type\":\"override_preview\",\"result\":\"READY\","
         "\"end_year\":2026,\"end_month\":12,\"end_day\":28,"
-        "\"end_weekday\":1,\"end_minute\":615}");
+        "\"end_weekday\":1,\"end_minute\":630}");
     tap(ui, 650, 420);
     TEST_ASSERT_EQUAL_STRING(
         "{\"v\":2,\"type\":\"manual_override\",\"mode\":\"OFF\","
@@ -526,7 +533,7 @@ void testDurationOverrideShowsPreviewAndRequiresConfirmation() {
         "\"expected_year\":2026,\"expected_month\":12,"
         "\"expected_day\":28,\"expected_minute\":600,"
         "\"expected_end_year\":2026,\"expected_end_month\":12,"
-        "\"expected_end_day\":28,\"expected_end_minute\":615}",
+        "\"expected_end_day\":28,\"expected_end_minute\":630}",
         sent_frame.c_str());
     TEST_ASSERT_NOT_EQUAL(
         std::string::npos,
@@ -560,6 +567,42 @@ void testDurationOverrideShowsPreviewAndRequiresConfirmation() {
         std::string::npos,
         fake_display_text.find("Rifiutato: anteprima non piu valida."));
     TEST_ASSERT_NOT_EQUAL(applied_color, fake_display_text_color);
+}
+
+void testDurationPresetsAndFiveMinuteControls() {
+    TouchUi ui(sendRequest);
+    ui.begin();
+    live(ui);
+    tap(ui, 500, 410);
+    TEST_ASSERT_TRUE(hasDisplayText("01:00"));
+    TEST_ASSERT_TRUE(hasDisplayText("30 min"));
+    TEST_ASSERT_TRUE(hasDisplayText("1 ora"));
+    TEST_ASSERT_TRUE(hasDisplayText("2 ore"));
+    TEST_ASSERT_TRUE(hasDisplayText("4 ore"));
+    tap(ui, 60, 320);
+    TEST_ASSERT_TRUE(hasDisplayText("00:30"));
+    tap(ui, 250, 320);
+    TEST_ASSERT_TRUE(hasDisplayText("01:00"));
+    tap(ui, 450, 320);
+    TEST_ASSERT_TRUE(hasDisplayText("02:00"));
+    tap(ui, 650, 320);
+    TEST_ASSERT_TRUE(hasDisplayText("04:00"));
+    tap(ui, 60, 320);
+    for (int i = 0; i < 7; ++i) tap(ui, 220, 235);
+    TEST_ASSERT_TRUE(hasDisplayText("00:05"));
+    tap(ui, 560, 235);
+    TEST_ASSERT_TRUE(hasDisplayText("00:10"));
+    tap(ui, 650, 320);
+    for (int i = 0; i < 241; ++i) tap(ui, 560, 235);
+    TEST_ASSERT_TRUE(hasDisplayText("24:00"));
+    TEST_ASSERT_EQUAL_UINT32(0, sent_id);
+    tap(ui, 650, 420);
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"preview_override\",\"mode\":\"ON\","
+        "\"kind\":\"DURATION\",\"minutes\":1440,"
+        "\"expected_year\":2026,\"expected_month\":12,"
+        "\"expected_day\":28,\"expected_minute\":600}",
+        sent_frame.c_str());
 }
 
 void testEndTimeOverridePreviewsNextOccurrenceAndCanBeCancelled() {
@@ -724,6 +767,7 @@ int main() {
     RUN_TEST(testTimeoutAndLateAcknowledgementInvalidateSchedule);
     RUN_TEST(testPartialSendRemainsUnconfirmedAndBlocksAnotherRequest);
     RUN_TEST(testDurationOverrideShowsPreviewAndRequiresConfirmation);
+    RUN_TEST(testDurationPresetsAndFiveMinuteControls);
     RUN_TEST(testEndTimeOverridePreviewsNextOccurrenceAndCanBeCancelled);
     RUN_TEST(testStaleStatusTakesPriorityOverNormalSchedule);
     RUN_TEST(testMaintenanceBypassWarnsAndRequiresAckAfterRemoval);
