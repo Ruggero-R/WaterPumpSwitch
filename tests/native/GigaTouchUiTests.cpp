@@ -31,7 +31,7 @@ void reply(TouchUi& ui, uint32_t id, const char* frame) {
     ui.response(id, frame, static_cast<uint16_t>(std::strlen(frame)));
 }
 
-void live(
+water_pump::StatusSnapshot live(
     TouchUi& ui,
     bool with_override = false,
     water_pump::RecoveryFaultStatus fault =
@@ -56,6 +56,7 @@ void live(
         snapshot.override_end = {2026, 12, 28, 1, 660};
     }
     ui.setStatus(state, snapshot);
+    return snapshot;
 }
 
 extern "C" void setUp(void) {
@@ -71,11 +72,24 @@ extern "C" void tearDown(void) {}
 
 namespace {
 
-bool hasDisplayText(const char* value) {
+const FakeDisplayText* displayText(const char* value) {
     for (const FakeDisplayText& item : fake_display_text_items) {
-        if (item.value == value) return true;
+        if (item.value == value) return &item;
     }
-    return false;
+    return nullptr;
+}
+
+bool hasDisplayText(const char* value) {
+    return displayText(value) != nullptr;
+}
+
+void assertTextFits() {
+    for (const FakeDisplayText& item : fake_display_text_items) {
+        TEST_ASSERT_GREATER_OR_EQUAL_INT_MESSAGE(18, item.x, item.value.c_str());
+        TEST_ASSERT_LESS_OR_EQUAL_INT_MESSAGE(782, item.x + item.width, item.value.c_str());
+        TEST_ASSERT_GREATER_OR_EQUAL_INT_MESSAGE(18, item.y, item.value.c_str());
+        TEST_ASSERT_LESS_OR_EQUAL_INT_MESSAGE(462, item.y + item.height, item.value.c_str());
+    }
 }
 
 void testLandscapeRawTouchOpensSchedule() {
@@ -108,28 +122,103 @@ void testLandscapeRawTouchOpensSchedule() {
 void testStitchHomeSeparatesRelayCommandAndPumpConfirmation() {
     TouchUi ui(sendRequest);
     ui.begin();
+    TEST_ASSERT_TRUE(hasDisplayText("SCONOSCIUTO"));
+    TEST_ASSERT_TRUE(hasDisplayText("Opta assente"));
+    TEST_ASSERT_FALSE(hasDisplayText("Confermato Opta"));
+    assertTextFits();
+
     live(ui);
     ui.tick(++test_now);
 
-    TEST_ASSERT_NOT_EQUAL(
-        std::string::npos, fake_display_text.find("Acqua Calda"));
-    TEST_ASSERT_NOT_EQUAL(
-        std::string::npos, fake_display_text.find("Rele Opta"));
-    TEST_ASSERT_NOT_EQUAL(
-        std::string::npos, fake_display_text.find("Pompa: non confermata"));
-    TEST_ASSERT_NOT_EQUAL(
-        std::string::npos, fake_display_text.find("Manuale"));
-    TEST_ASSERT_NOT_EQUAL(
-        std::string::npos, fake_display_text.find("Programma"));
-    TEST_ASSERT_NOT_EQUAL(
-        std::string::npos, fake_display_text.find("Da programma"));
-    bool large_clock = false;
-    for (const FakeDisplayText& item : fake_display_text_items) {
-        if (item.value == "10:00" && item.size == 3 && item.x >= 528) {
-            large_clock = true;
-        }
-    }
-    TEST_ASSERT_TRUE(large_clock);
+    TEST_ASSERT_TRUE(hasDisplayText("Acqua Calda"));
+    TEST_ASSERT_TRUE(hasDisplayText("Rele Opta"));
+    TEST_ASSERT_TRUE(hasDisplayText("OFF"));
+    TEST_ASSERT_TRUE(hasDisplayText("Nessun cambio programmato"));
+    TEST_ASSERT_TRUE(hasDisplayText("Confermato Opta"));
+    TEST_ASSERT_TRUE(hasDisplayText("Pompa: non confermata"));
+    const auto* clock = displayText("10:00");
+    const auto* date = displayText("Lun 28/12");
+    TEST_ASSERT_NOT_NULL(clock);
+    TEST_ASSERT_NOT_NULL(date);
+    TEST_ASSERT_GREATER_THAN(514, clock->x);
+    TEST_ASSERT_GREATER_THAN(16, clock->height);
+    TEST_ASSERT_GREATER_THAN(clock->x + clock->width, date->x);
+    TEST_ASSERT_LESS_THAN(752, date->x + date->width);
+    const auto* pump = displayText("Pompa: non confermata");
+    const auto* relay = displayText("OFF");
+    const auto* schedule = displayText("Programmazione");
+    TEST_ASSERT_NOT_NULL(schedule);
+    TEST_ASSERT_GREATER_THAN(relay->y, pump->y);
+    TEST_ASSERT_LESS_THAN(relay->y, schedule->y);
+    assertTextFits();
+}
+
+void testHomeShowsActualScheduleAndOverrideTimes() {
+    using namespace water_pump;
+    TouchUi ui(sendRequest);
+    ui.begin();
+    auto snapshot = live(ui);
+    GigaStatusState state;
+    acknowledgeGigaStatus(state, RelayCommand::off, test_now);
+    snapshot.next_transition = {true, {2026, 12, 31, 4, 720}, RelayCommand::on};
+    ui.setStatus(state, snapshot);
+    ui.tick(++test_now);
+    const auto* relay = displayText("OFF");
+    const auto* transition = displayText("fino alle");
+    const auto* time = displayText("12:00");
+    const auto* date = displayText("Gio 31/12");
+    TEST_ASSERT_NOT_NULL(relay);
+    TEST_ASSERT_NOT_NULL(transition);
+    TEST_ASSERT_NOT_NULL(time);
+    TEST_ASSERT_NOT_NULL(date);
+    TEST_ASSERT_INT_WITHIN(1, 400, relay->x + relay->width / 2);
+    TEST_ASSERT_INT_WITHIN(1, 400, (transition->x + date->x + date->width) / 2);
+    TEST_ASSERT_GREATER_THAN(relay->y + relay->height, time->y);
+    TEST_ASSERT_GREATER_THAN(transition->x + transition->width, time->x);
+    TEST_ASSERT_GREATER_THAN(time->x + time->width, date->x);
+    TEST_ASSERT_EQUAL_HEX16(0x020d, time->color);
+    TEST_ASSERT_EQUAL_HEX16(0x18e3, date->color);
+    TEST_ASSERT_GREATER_THAN(date->height, time->height);
+    TEST_ASSERT_GREATER_THAN(27, relay->height);
+    TEST_ASSERT_GREATER_THAN(23, time->height);
+    TEST_ASSERT_EQUAL_INT(9 * FreeSans12pt7b.average_width, transition->width);
+
+    acknowledgeGigaStatus(state, RelayCommand::on, test_now);
+    snapshot.relay_command = RelayCommand::on;
+    snapshot.next_transition = {true, {2026, 12, 28, 1, 1350}, RelayCommand::off};
+    ui.setStatus(state, snapshot);
+    ui.tick(++test_now);
+    TEST_ASSERT_TRUE(hasDisplayText("ON"));
+    TEST_ASSERT_TRUE(hasDisplayText("fino alle"));
+    TEST_ASSERT_TRUE(hasDisplayText("22:30"));
+    TEST_ASSERT_TRUE(hasDisplayText("Oggi"));
+
+    snapshot.override_type = ManualOverrideType::duration;
+    snapshot.override_mode = OverrideMode::force_on;
+    snapshot.override_end = {2026, 12, 29, 2, 360};
+    snapshot.pump_operation = PumpOperationConfirmation::confirmed_by_independent_evidence;
+    ui.setStatus(state, snapshot);
+    ui.tick(++test_now);
+    TEST_ASSERT_TRUE(hasDisplayText("Manuale attivo"));
+    TEST_ASSERT_TRUE(hasDisplayText("Manuale fino alle"));
+    TEST_ASSERT_TRUE(hasDisplayText("06:00"));
+    TEST_ASSERT_TRUE(hasDisplayText("Mar 29/12"));
+    TEST_ASSERT_TRUE(hasDisplayText("Da programma: OFF Lun 28/12 22:30"));
+    TEST_ASSERT_TRUE(hasDisplayText("Pompa: confermata"));
+    assertTextFits();
+
+    state.status = CommunicationStatus::stale;
+    ui.setStatus(state, snapshot);
+    ui.tick(++test_now);
+    const auto* stale_time = displayText("06:00?");
+    const auto* programmed = displayText("Da programma: OFF Lun 28/12 22:30?");
+    const auto* footer = displayText("Stato attuale ignoto - Rileggi prima di modificare");
+    TEST_ASSERT_NOT_NULL(stale_time);
+    TEST_ASSERT_NOT_NULL(programmed);
+    TEST_ASSERT_NOT_NULL(footer);
+    TEST_ASSERT_GREATER_THAN(stale_time->y + stale_time->height, programmed->y);
+    TEST_ASSERT_GREATER_THAN(programmed->y + programmed->height, footer->y);
+    assertTextFits();
 }
 
 void testUntrustedClockIsNotDisplayedAsCurrent() {
@@ -150,9 +239,11 @@ void testUntrustedClockIsNotDisplayedAsCurrent() {
     fake_display_text.clear();
     ui.tick(++test_now);
     TEST_ASSERT_NOT_EQUAL(std::string::npos, fake_display_text.find("--:--"));
-    TEST_ASSERT_NOT_EQUAL(std::string::npos, fake_display_text.find("NON AFFIDABILE"));
+    TEST_ASSERT_TRUE(hasDisplayText("Orologio non affidabile - cambio non disponibile"));
+    TEST_ASSERT_TRUE(hasDisplayText("Tocca l'orologio per impostarlo"));
     TEST_ASSERT_NOT_EQUAL(std::string::npos, fake_display_text.find("Orologio non valido"));
     TEST_ASSERT_EQUAL(std::string::npos, fake_display_text.find("10:00"));
+    assertTextFits();
 }
 
 void testOutOfRangeTouchIsIgnored() {
@@ -267,19 +358,12 @@ void testPeriodEditorSeparatesStartAndEndControls() {
     tap(ui, 580, 420);
     tap(ui, 80, 250);
 
-    bool start_visible = false;
-    bool end_visible = false;
-    for (const FakeDisplayText& item : fake_display_text_items) {
-        if (item.value == "1. Inizio (Lun)   08:05") {
-            start_visible = true;
-        }
-        if (item.value == "2. Fine (Mar)   08:00") {
-            end_visible = true;
-        }
-    }
-    TEST_ASSERT_TRUE(start_visible);
-    TEST_ASSERT_TRUE(end_visible);
-    TEST_ASSERT_NOT_EQUAL(std::string::npos, fake_display_text.find("Fine (Mar)"));
+    TEST_ASSERT_TRUE(hasDisplayText("1. Inizio (Lun)"));
+    TEST_ASSERT_TRUE(hasDisplayText("2. Fine (Mar)"));
+    TEST_ASSERT_TRUE(hasDisplayText("08:05"));
+    TEST_ASSERT_TRUE(hasDisplayText("08:00"));
+    TEST_ASSERT_TRUE(hasDisplayText("Notturna: Lun > Mar"));
+    assertTextFits();
     tap(ui, 580, 420);
     tap(ui, 600, 420);
     tap(ui, 580, 420);
@@ -328,6 +412,35 @@ void testRemoveDeletesTheSelectedPeriod() {
         "\"periods\":[[\"08:00\",\"09:00\"]]}", sent_frame.c_str());
 }
 
+void testScheduleShowsFourPeriodsAndReadFeedbackAboveTheFooter() {
+    TouchUi ui(sendRequest);
+    ui.begin();
+    live(ui);
+    tap(ui, 40, 410);
+    TEST_ASSERT_TRUE(hasDisplayText("In attesa di risposta dall'Opta..."));
+    TEST_ASSERT_TRUE(hasDisplayText("Lettura della giornata in corso."));
+    TEST_ASSERT_FALSE(hasDisplayText("Salva Lun"));
+    reply(ui, sent_id,
+        "{\"v\":2,\"type\":\"schedule_day\",\"weekday\":1,"
+        "\"configured\":true,\"periods\":[[\"06:30\",\"09:00\"],"
+        "[\"12:00\",\"13:00\"],[\"17:00\",\"18:00\"],[\"22:30\",\"06:00\"]]}");
+    ui.tick(++test_now);
+    const auto* period = displayText("22:30 > 06:00");
+    const auto* feedback = displayText("Programmazione letta dall'Opta.");
+    const auto* save = displayText("Salva Lun");
+    TEST_ASSERT_NOT_NULL(period);
+    TEST_ASSERT_NOT_NULL(feedback);
+    TEST_ASSERT_NOT_NULL(save);
+    TEST_ASSERT_TRUE(hasDisplayText("Lun > Mar"));
+    TEST_ASSERT_TRUE(hasDisplayText("4 / 4 fasce"));
+    TEST_ASSERT_GREATER_THAN(period->y + period->height, feedback->y);
+    TEST_ASSERT_GREATER_THAN(feedback->y + feedback->height, save->y);
+    assertTextFits();
+    tap(ui, 260, 330);
+    tap(ui, 260, 330);
+    TEST_ASSERT_TRUE(hasDisplayText("Fascia 4 - Lunedi"));
+}
+
 void testUnconfiguredScheduleNeedsExplicitInitialization() {
     TouchUi ui(sendRequest);
     ui.begin();
@@ -337,6 +450,10 @@ void testUnconfiguredScheduleNeedsExplicitInitialization() {
         "{\"v\":2,\"type\":\"schedule_day\",\"weekday\":1,"
         "\"configured\":false,\"periods\":[]}";
     reply(ui, sent_id, unavailable);
+    ui.tick(++test_now);
+    TEST_ASSERT_TRUE(hasDisplayText("Programmazione non leggibile"));
+    TEST_ASSERT_TRUE(hasDisplayText("La scrittura richiede conferma."));
+    assertTextFits();
     tap(ui, 600, 420);
     TEST_ASSERT_EQUAL_UINT32(1, sent_id);
     tap(ui, 40, 420);
@@ -374,6 +491,12 @@ void testClockEditorChangesSelectedDateWithoutOverlappingSummary() {
     live(ui);
     tap(ui, 650, 30);
     tap(ui, 180, 310);
+    const auto* label = displayText("1. Data");
+    const auto* date = displayText("02/01/2026");
+    TEST_ASSERT_NOT_NULL(label);
+    TEST_ASSERT_NOT_NULL(date);
+    TEST_ASSERT_GREATER_THAN(label->x + label->width, date->x);
+    assertTextFits();
     tap(ui, 580, 420);
     tap(ui, 580, 420);
     tap(ui, 580, 420);
@@ -425,10 +548,15 @@ void testCopyReplacesOnlySelectedDestinationsAfterConfirmation() {
         "{\"v\":2,\"type\":\"schedule_day\",\"weekday\":1,"
         "\"configured\":true,\"periods\":[[\"08:00\",\"09:00\"]]}");
     tap(ui, 40, 420);
+    tap(ui, 66, 195); // The source day is not a destination.
+    TEST_ASSERT_TRUE(hasDisplayText("Sostituisci 0 giorni"));
     tap(ui, 580, 420);
     TEST_ASSERT_EQUAL_UINT32(1, sent_id);
     tap(ui, 140, 195);
+    TEST_ASSERT_TRUE(hasDisplayText("Sostituisci 1 giorno"));
     tap(ui, 250, 195);
+    TEST_ASSERT_TRUE(hasDisplayText("Sostituisci 2 giorni"));
+    assertTextFits();
     tap(ui, 580, 420);
     TEST_ASSERT_EQUAL_STRING(
         "{\"v\":2,\"type\":\"schedule_copy\",\"source_weekday\":1,"
@@ -482,7 +610,7 @@ void testDurationOverrideShowsPreviewAndRequiresConfirmation() {
     live(ui);
     tap(ui, 500, 410);
     tap(ui, 550, 100);
-    tap(ui, 60, 320);
+    tap(ui, 60, 242);
     tap(ui, 650, 420);
     TEST_ASSERT_EQUAL_STRING(
         "{\"v\":2,\"type\":\"preview_override\",\"mode\":\"OFF\","
@@ -562,21 +690,21 @@ void testDurationPresetsAndFiveMinuteControls() {
     TEST_ASSERT_TRUE(hasDisplayText("1 ora"));
     TEST_ASSERT_TRUE(hasDisplayText("2 ore"));
     TEST_ASSERT_TRUE(hasDisplayText("4 ore"));
-    tap(ui, 60, 320);
+    tap(ui, 60, 242);
     TEST_ASSERT_TRUE(hasDisplayText("00:30"));
-    tap(ui, 250, 320);
+    tap(ui, 250, 242);
     TEST_ASSERT_TRUE(hasDisplayText("01:00"));
-    tap(ui, 450, 320);
+    tap(ui, 450, 242);
     TEST_ASSERT_TRUE(hasDisplayText("02:00"));
-    tap(ui, 650, 320);
+    tap(ui, 650, 242);
     TEST_ASSERT_TRUE(hasDisplayText("04:00"));
-    tap(ui, 60, 320);
-    for (int i = 0; i < 7; ++i) tap(ui, 220, 235);
+    tap(ui, 60, 242);
+    for (int i = 0; i < 7; ++i) tap(ui, 240, 310);
     TEST_ASSERT_TRUE(hasDisplayText("00:05"));
-    tap(ui, 560, 235);
+    tap(ui, 560, 310);
     TEST_ASSERT_TRUE(hasDisplayText("00:10"));
-    tap(ui, 650, 320);
-    for (int i = 0; i < 241; ++i) tap(ui, 560, 235);
+    tap(ui, 650, 242);
+    for (int i = 0; i < 241; ++i) tap(ui, 560, 310);
     TEST_ASSERT_TRUE(hasDisplayText("24:00"));
     TEST_ASSERT_EQUAL_UINT32(0, sent_id);
     tap(ui, 650, 420);
@@ -593,9 +721,9 @@ void testEndTimeOverridePreviewsNextOccurrenceAndCanBeCancelled() {
     ui.begin();
     live(ui);
     tap(ui, 500, 410);
-    tap(ui, 550, 160);
-    tap(ui, 60, 320);
-    tap(ui, 60, 320);
+    tap(ui, 550, 184);
+    tap(ui, 60, 242);
+    tap(ui, 60, 242);
     tap(ui, 650, 420);
     const uint32_t preview_id = sent_id;
     reply(ui, preview_id,
@@ -656,7 +784,7 @@ void testStaleStatusTakesPriorityOverNormalSchedule() {
         water_pump::PumpOperationConfirmation::confirmed_by_independent_evidence,
         water_pump::ClockDisplayStatus::trusted,
         water_pump::MaintenanceBypassStatus::none,
-        {false, {0, 0, 0, 0, 0}, water_pump::RelayCommand::off},
+        {true, {2026, 12, 29, 2, 660}, water_pump::RelayCommand::on},
         true, {2026, 12, 28, 1, 600},
         water_pump::ManualOverrideType::none,
         water_pump::OverrideMode::none,
@@ -668,11 +796,16 @@ void testStaleStatusTakesPriorityOverNormalSchedule() {
     TEST_ASSERT_NOT_EQUAL(
         std::string::npos,
         fake_display_text.find("Stato attuale ignoto"));
-    TEST_ASSERT_NOT_EQUAL(
-        std::string::npos,
-        fake_display_text.find("Non aggiornato"));
-    TEST_ASSERT_EQUAL(std::string::npos, fake_display_text.find("Confermato"));
+    TEST_ASSERT_TRUE(hasDisplayText("OFF?"));
+    TEST_ASSERT_TRUE(hasDisplayText("10:00?"));
+    TEST_ASSERT_TRUE(hasDisplayText("fino alle"));
+    TEST_ASSERT_TRUE(hasDisplayText("11:00?"));
+    TEST_ASSERT_TRUE(hasDisplayText("Mar 29/12"));
+    TEST_ASSERT_EQUAL_HEX16(displayText("fino alle")->color, displayText("11:00?")->color);
+    TEST_ASSERT_FALSE(hasDisplayText("Confermato Opta"));
+    TEST_ASSERT_FALSE(hasDisplayText("Pompa: confermata"));
     TEST_ASSERT_TRUE(hasDisplayText("Dati vecchi: Opta non risponde. La gestione locale continua."));
+    assertTextFits();
 }
 
 void testSwitchingFaultIsVisibleOnHomeScreen() {
@@ -720,9 +853,18 @@ void testMaintenanceBypassWarnsAndRequiresAckAfterRemoval() {
     TEST_ASSERT_NOT_EQUAL(
         std::string::npos,
         fake_display_text.find("Bypass fisico attivo"));
+    TEST_ASSERT_FALSE(hasDisplayText("Conferma rimozione"));
 
     snapshot.bypass_status =
         water_pump::MaintenanceBypassStatus::removal_pending_ack;
+    auto stale = state;
+    stale.status = water_pump::CommunicationStatus::stale;
+    ui.setStatus(stale, snapshot);
+    tap(ui, 400, 320);
+    TEST_ASSERT_TRUE(hasDisplayText("Bypass (dato vecchio)"));
+    TEST_ASSERT_FALSE(hasDisplayText("Conferma rimozione"));
+    TEST_ASSERT_EQUAL_UINT32(0, sent_id);
+
     ui.setStatus(state, snapshot);
     tap(ui, 400, 320);
     TEST_ASSERT_EQUAL_STRING(
@@ -750,6 +892,7 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(testLandscapeRawTouchOpensSchedule);
     RUN_TEST(testStitchHomeSeparatesRelayCommandAndPumpConfirmation);
+    RUN_TEST(testHomeShowsActualScheduleAndOverrideTimes);
     RUN_TEST(testUntrustedClockIsNotDisplayedAsCurrent);
     RUN_TEST(testOutOfRangeTouchIsIgnored);
     RUN_TEST(testOverrideRequiresAvailableSchedule);
@@ -758,6 +901,7 @@ int main() {
     RUN_TEST(testPeriodEditorSeparatesStartAndEndControls);
     RUN_TEST(testPeriodTabsPreserveEditsAndAllowMidnightEnd);
     RUN_TEST(testRemoveDeletesTheSelectedPeriod);
+    RUN_TEST(testScheduleShowsFourPeriodsAndReadFeedbackAboveTheFooter);
     RUN_TEST(testUnconfiguredScheduleNeedsExplicitInitialization);
     RUN_TEST(testClockConfirmationComputesWeekday);
     RUN_TEST(testClockEditorChangesSelectedDateWithoutOverlappingSummary);
