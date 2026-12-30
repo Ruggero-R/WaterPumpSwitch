@@ -216,13 +216,18 @@ a prototype baseline, not a permanent core choice.
 ## Software test seam
 
 The shared library keeps control decisions in
-`libraries/WaterPumpControl/src/control` and thin board boundaries in
-`libraries/WaterPumpControl/src/boards`. The Opta sketch hosts the direct-Wi-Fi
-TCP status server; the GIGA sketch is the TCP client and polls status once per
-second. Schedule requests use that same direct link; communication is not
-required for the Opta's local schedule evaluation. Each decision exposes
+[`control`](libraries/WaterPumpControl/src/control) and wire replies in
+[`protocol`](libraries/WaterPumpControl/src/protocol). The Opta owns the
+schedule and clock; its [retained storage module](sketches/Opta/RetainedStorage.h)
+handles flash records and legacy recovery. The Opta hosts the direct-Wi-Fi TCP
+server. The GIGA polls it once per second and sends schedule requests over the
+same link. Losing the link does not stop the Opta's local schedule evaluation.
+Each decision exposes
 pump-operation confirmation separately from its relay command and remains
 `unconfirmed`; the core cannot prove that a command operated the pump.
+
+The GIGA touchscreen registers each touch target as it draws the corresponding
+control. Native tests run the same GIGA sketch with display and touch fakes.
 
 Run the host-native Unity tests from the repository root:
 

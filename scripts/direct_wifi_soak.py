@@ -56,6 +56,21 @@ def main():
         with serial_log.open("a", encoding="utf-8") as log:
             log.write(f"{utc_now()} {line}\n")
 
+    def observe_status(line, count_transition):
+        nonlocal communication_status, live_states, stale_states
+        nonlocal live_to_stale, stale_to_live
+        previous = communication_status
+        if "Communication: Live" in line:
+            communication_status = "live"
+            live_states += 1
+            if count_transition and previous == "stale":
+                stale_to_live += 1
+        elif "Communication: Stale" in line:
+            communication_status = "stale"
+            stale_states += 1
+            if count_transition and previous == "live":
+                live_to_stale += 1
+
     def save_progress(start_iso, started, completed):
         elapsed = int(time.monotonic() - started)
         result = {
@@ -105,12 +120,7 @@ def main():
                     valid_replies += 1
                     valid_reply = True
                     break
-                if "Communication: Live" in line:
-                    communication_status = "live"
-                    live_states += 1
-                elif "Communication: Stale" in line:
-                    communication_status = "stale"
-                    stale_states += 1
+                observe_status(line, count_transition=False)
             log_line(
                 f"Pair {index + 1}: "
                 f"{'VALID' if valid_reply else 'NO_ACK'}"
@@ -129,18 +139,7 @@ def main():
                     continue
                 log_line(line)
 
-                previous_status = communication_status
-                if "Communication: Live" in line:
-                    communication_status = "live"
-                    live_states += 1
-                elif "Communication: Stale" in line:
-                    communication_status = "stale"
-                    stale_states += 1
-
-                if previous_status == "live" and communication_status == "stale":
-                    live_to_stale += 1
-                elif previous_status == "stale" and communication_status == "live":
-                    stale_to_live += 1
+                observe_status(line, count_transition=True)
 
             if time.monotonic() - last_progress >= 60:
                 save_progress(start_iso, started, False)

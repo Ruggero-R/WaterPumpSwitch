@@ -27,29 +27,38 @@ private:
         none, read_day, save, copy, clock, override_preview, override,
         cancel_override, acknowledge_bypass
     };
+    struct Request { Pending kind; uint32_t id; };
+    enum class Action : uint8_t {
+        back, schedule, manual, clock, acknowledge_bypass, read_day,
+        reload, period, add_period, remove_period, copy, save,
+        first_step, second_step, adjust_period, toggle_copy,
+        adjust_date, adjust_time, force_on, force_off, duration, end_time,
+        adjust_duration, duration_preset, adjust_end_time, cancel_override,
+        initialize, confirm, cancel, home
+    };
+    struct Rect { int x, y, width, height; };
+    struct Target { Rect bounds; Action action; int argument; };
+    enum class Tone : uint8_t { warning, progress, success, error };
 
     void draw();
+    void target(Rect bounds, Action action, int argument = 0);
     void press(int x, int y);
+    void activate(Action action, int argument);
     void openDay(uint8_t weekday);
     void sendSave();
     void sendCopy();
     void sendClock();
-    void sendOverridePreview();
-    void sendOverride();
-    void sendOverrideRequest(bool preview);
-    void sendCancelOverride();
-    void sendAcknowledgeBypass();
+    void sendOverride(Pending kind);
     bool send(const char* payload, Pending kind);
-    void message(const char* text);
+    void message(const char* text, Tone tone = Tone::warning);
+    bool overrideAvailable() const;
 
     GigaDisplay_GFX display_;
     Arduino_GigaDisplayTouch touch_;
     SendRequest send_;
     Page page_;
-    Pending pending_;
-    uint32_t pending_id_;
-    uint32_t late_id_;
-    Pending late_kind_;
+    Request pending_{};
+    Request late_{};
     uint32_t sent_ms_;
     uint32_t now_ms_;
     uint32_t last_touch_ms_;
@@ -75,4 +84,7 @@ private:
     water_pump::GigaStatusState status_;
     water_pump::StatusSnapshot snapshot_;
     char message_[96];
+    Tone tone_ = Tone::warning;
+    Target targets_[20];
+    uint8_t target_count_ = 0;
 };

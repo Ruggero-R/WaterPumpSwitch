@@ -1,6 +1,7 @@
 #include <unity.h>
 
 #include "WiFi.h"
+#include "Arduino_GigaDisplay_GFX.h"
 
 FakeNetwork fakeNetwork;
 FakeSerial Serial;
@@ -181,11 +182,11 @@ void testOwnerCanSendConfirmedTimeThroughGiga() {
     fakeNetwork.wifi_status = WL_CONNECTED;
     fakeNetwork.tcp_connected = true;
     fakeNetwork.serial_input =
-        "{\"v\":2,\"type\":\"confirm_time\",\"year\":2026,"
+        "{\"v\":2,\"type\" : \"confirm_time\",\"year\":2026,"
         "\"month\":12,\"day\":28,\"weekday\":2,\"minute\":550}\n";
     loop();
     TEST_ASSERT_EQUAL_STRING(
-        "{\"v\":2,\"type\":\"confirm_time\",\"year\":2026,"
+        "{\"v\":2,\"type\" : \"confirm_time\",\"year\":2026,"
         "\"month\":12,\"day\":28,\"weekday\":2,\"minute\":550}\n",
         fakeNetwork.request.c_str());
 
@@ -316,22 +317,38 @@ void testExtendedStatusWithOverrideFitsReceiveFrame() {
         fakeNetwork.serial_output.find("Communication: Live"));
 }
 
-void testUiEnvelopeRequiresValidRequestIdentity() {
-    char frame[] =
-        "{\"v\":2,\"type\":\"ui_ack\",\"id\":42,\"payload\":"
-        "{\"v\":2,\"type\":\"schedule_ack\",\"result\":\"APPLIED\"}}";
-    uint32_t id = 0;
-    const char* payload = nullptr;
-    uint16_t length = 0;
-    TEST_ASSERT_TRUE(parseUiEnvelope(frame, sizeof(frame) - 1, id, payload, length));
-    TEST_ASSERT_EQUAL_UINT32(42, id);
-    ScheduleRequestResult result = ScheduleRequestResult::unconfirmed;
-    TEST_ASSERT_TRUE(parseScheduleRequestAckV2(payload, length, result));
-    TEST_ASSERT_EQUAL_INT(ScheduleRequestResult::applied, result);
-    char malformed[] =
-        "{\"v\":2,\"type\":\"ui_ack\",\"id\":4294967296,\"payload\":{}}";
-    TEST_ASSERT_FALSE(parseUiEnvelope(
-        malformed, sizeof(malformed) - 1, id, payload, length));
+void testTouchDayReadRequiresMatchingEnvelopeOnTheSocket() {
+    fakeNetwork = FakeNetwork();
+    setup();
+    fakeNetwork.now_ms = 1000;
+    fakeNetwork.tcp_connected = true;
+    fakeNetwork.response =
+        "{\"v\":2,\"relay_command\":\"OFF\",\"fault\":\"NONE\","
+        "\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"UNTRUSTED\","
+        "\"next_present\":false}\n";
+    loop();
+
+    fake_touch_point = {59, 100};
+    fake_touch_pressed = true;
+    loop();
+    fake_touch_pressed = false;
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"ui\",\"id\":1,\"payload\":"
+        "{\"v\":2,\"type\":\"get_schedule\",\"weekday\":1}}\n",
+        fakeNetwork.request.c_str());
+
+    const std::string day =
+        ",\"payload\":{\"v\":2,\"type\":\"schedule_day\",\"weekday\":1,"
+        "\"configured\":true,\"periods\":[[\"08:00\",\"09:00\"]]}}\n";
+    const std::string envelope = "{\"v\":2,\"type\":\"ui_ack\",\"id\":";
+    fake_display_text.clear();
+    fakeNetwork.response = envelope + "2" + day + envelope + "4294967296" + day;
+    loop();
+    TEST_ASSERT_EQUAL(std::string::npos, fake_display_text.find("08:00 > 09:00"));
+
+    fakeNetwork.response = envelope + "1" + day;
+    loop();
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, fake_display_text.find("08:00 > 09:00"));
 }
 
 }
@@ -344,6 +361,6 @@ int main() {
     RUN_TEST(testScheduleReadbackIsPrintedWithSerialLineEndings);
     RUN_TEST(testMaintenanceBypassStatusIsPrintedForActiveAndRemovalPending);
     RUN_TEST(testExtendedStatusWithOverrideFitsReceiveFrame);
-    RUN_TEST(testUiEnvelopeRequiresValidRequestIdentity);
+    RUN_TEST(testTouchDayReadRequiresMatchingEnvelopeOnTheSocket);
     return UNITY_END();
 }
