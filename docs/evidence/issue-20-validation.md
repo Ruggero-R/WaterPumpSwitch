@@ -64,8 +64,10 @@ interrupted attempt on 2026-12-29. Its partial serial capture recorded
 Stale/Live transitions; see
 [`issue-20-direct-wifi-soak.serial.log`](./issue-20-direct-wifi-soak.serial.log).
 Those cycles were not repeated during the completed uninterrupted soak.
-Earlier observed Stale-to-Live intervals were about 22–31 seconds, including
-one 31-second interval. Keep the 30-second recovery target as an open risk.
+The partial capture records 12 Stale announcements, each 6–23 seconds after
+the preceding logged Live status. This supports the requirement to announce
+Stale within 30 seconds. A Stale-to-Live recovery interval reached 31 seconds;
+recovery duration is distinct from the stale-announcement requirement.
 
 ## Acceptance status
 
@@ -74,24 +76,23 @@ one 31-second interval. Keep the 30-second recovery target as an open risk.
 | Schedule boundaries and retained state | Covered by native tests | Control and Opta suite records |
 | Clock changes and manual overrides | Covered by native tests | Control, Opta, and touchscreen suite records |
 | Stale status and communication loss | Covered by native tests | Control and GIGA suite records |
-| Bypass and switching faults | Bypass covered; switching-fault behavior not tested | No switching-fault input or physical relay feedback is present in this prototype |
+| Bypass and switching faults | Bypass and software-injected switching-fault behavior covered by native tests | No physical switching-fault input or relay feedback is present |
 | Direct-Wi-Fi 8-hour soak | Passed | Completed 8-hour GIGA run; no Stale or Unknown status reported |
 | At least 100 reply pairs | Passed (reply transport/rejection only) | 100 individually logged invalid-clock requests received valid rejection replies |
 | At least 95% valid replies | Passed (reply transport/rejection only) | 100/100 valid rejection replies (100%); this does not verify accepted operations |
 | 10 disconnect or power-recovery cycles | Owner-confirmed; incomplete retained evidence | Ten Opta cycles confirmed during interrupted attempt; partial serial capture has transitions but no numbered cycle record |
-| No unsafe or unannounced stale state beyond 30 seconds | Not conclusively verified | No Stale/Unknown was logged during soak, but snapshots were about one minute apart; an earlier recovery took 31 seconds |
+| Announce Stale within 30 seconds | Supported by retained cycle capture | Twelve logged transitions occurred 6–23 seconds after the preceding logged Live status; the uninterrupted soak's about-one-minute snapshots are not precise timing evidence |
 | Test reports, configuration, logs | Retained | Evidence files listed above |
 | Unresolved risk register | Retained | See below |
 
 ## Unresolved risks
 
-1. The 30-second stale/recovery bound is not conclusively measured. Soak
-   status snapshots were about one minute apart, and an earlier
-   Stale-to-Live interval was 31 seconds.
+1. A Stale-to-Live recovery interval reached 31 seconds; the agreed 30-second
+   criterion applies to announcing Stale, not recovering to Live.
 2. Ten power-recovery cycles were owner-confirmed, but the partial capture
    does not provide a numbered record for independent verification.
-3. Switching-fault behavior and physical relay switching are unverified; the
-   prototype has no switching-fault input or physical relay feedback.
+3. Switching-fault behavior is verified only through software injection;
+   physical relay feedback and fault detection are not implemented.
 4. No permanent pump-operation or flow sensor is implemented; relay commands
    remain unconfirmed operation.
 5. Electrical commissioning and professional approval remain incomplete.

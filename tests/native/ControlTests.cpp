@@ -224,6 +224,41 @@ void testMaintenanceBypassAndRemovalAcknowledgementProtectRelayCommand() {
     TEST_ASSERT_EQUAL_INT(RelayCommand::off, evaluate(context).command);
 }
 
+void testSwitchingFaultPreservesLastRelayCommand() {
+    DecisionContext context = {
+        true,
+        oneDaySchedule(2, 540, 600),
+        {ClockStatus::valid, 2, 550},
+        OverrideMode::none,
+        MaintenanceBypassStatus::none,
+        RelayCommand::off,
+        SwitchingFaultStatus::active
+    };
+
+    Decision decision = evaluate(context);
+    TEST_ASSERT_EQUAL_INT(RelayCommand::off, decision.command);
+    TEST_ASSERT_EQUAL_INT(
+        SwitchingFaultStatus::active, decision.switching_fault);
+    TEST_ASSERT_EQUAL_INT(
+        PumpOperationConfirmation::unconfirmed, decision.pump_operation);
+
+    context.persisted_state_available = false;
+    decision = evaluate(context);
+    TEST_ASSERT_EQUAL_INT(RelayCommand::off, decision.command);
+    TEST_ASSERT_EQUAL_INT(
+        SwitchingFaultStatus::active, decision.switching_fault);
+
+    context.clock.minute_of_day = 700;
+    context.persisted_state_available = true;
+    context.last_relay_command = RelayCommand::on;
+    decision = evaluate(context);
+    TEST_ASSERT_EQUAL_INT(RelayCommand::on, decision.command);
+    TEST_ASSERT_EQUAL_INT(
+        SwitchingFaultStatus::active, decision.switching_fault);
+    TEST_ASSERT_EQUAL_INT(
+        PumpOperationConfirmation::unconfirmed, decision.pump_operation);
+}
+
 void testUnavailableClockAndStateFailOffWithVisibleStatus() {
     DecisionContext context = {
         true,
@@ -588,6 +623,8 @@ void testStatusProtocolV2KeepsFaultAndPumpConfirmationDistinct() {
     TEST_ASSERT_EQUAL_INT(
         PumpOperationConfirmation::unconfirmed,
         status.pump_operation);
+    TEST_ASSERT_EQUAL_INT(
+        SwitchingFaultStatus::none, status.switching_fault);
     const char with_next[] =
         "{\"v\":2,\"relay_command\":\"ON\",\"fault\":\"NONE\","
         "\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"TRUSTED\","
@@ -637,6 +674,24 @@ void testStatusProtocolV2KeepsFaultAndPumpConfirmationDistinct() {
     TEST_ASSERT_EQUAL_INT(
         MaintenanceBypassStatus::active,
         status.bypass_status);
+
+    const char with_switching_fault[] =
+        "{\"v\":2,\"relay_command\":\"ON\",\"fault\":\"NONE\","
+        "\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"TRUSTED\","
+        "\"next_present\":false,\"switching_fault\":\"ACTIVE\"}\n";
+    TEST_ASSERT_TRUE(parseStatusResponseV2(
+        with_switching_fault, sizeof(with_switching_fault) - 1, status));
+    TEST_ASSERT_EQUAL_INT(
+        SwitchingFaultStatus::active, status.switching_fault);
+
+    const char with_invalid_switching_fault[] =
+        "{\"v\":2,\"relay_command\":\"ON\",\"fault\":\"NONE\","
+        "\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"TRUSTED\","
+        "\"next_present\":false,\"switching_fault\":\"UNKNOWN\"}\n";
+    TEST_ASSERT_FALSE(parseStatusResponseV2(
+        with_invalid_switching_fault,
+        sizeof(with_invalid_switching_fault) - 1,
+        status));
 }
 
 void testDurationOverrideExpiresByElapsedTimeAcrossRollover() {
@@ -760,6 +815,7 @@ int main() {
     RUN_TEST(testInvalidPeriodAndCapacityLeaveWeekdayUnchanged);
     RUN_TEST(testOverrideTakesPrecedenceOverSchedule);
     RUN_TEST(testMaintenanceBypassAndRemovalAcknowledgementProtectRelayCommand);
+    RUN_TEST(testSwitchingFaultPreservesLastRelayCommand);
     RUN_TEST(testUnavailableClockAndStateFailOffWithVisibleStatus);
     RUN_TEST(testControlRecoversWhenClockBecomesAvailable);
     RUN_TEST(testInvalidPersistedScheduleIsNotReportedAsReady);

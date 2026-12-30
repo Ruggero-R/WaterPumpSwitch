@@ -138,6 +138,7 @@ void TouchUi::setStatus(const GigaStatusState& status, const StatusSnapshot& sna
         status_.relay_command != status.relay_command ||
         snapshot_.bypass_status != snapshot.bypass_status ||
         snapshot_.fault != snapshot.fault ||
+        snapshot_.switching_fault != snapshot.switching_fault ||
         snapshot_.pump_operation != snapshot.pump_operation ||
         snapshot_.clock_status != snapshot.clock_status ||
         snapshot_.override_type != snapshot.override_type ||
@@ -552,6 +553,8 @@ void TouchUi::draw() {
                    MaintenanceBypassStatus::removal_pending_ack) {
             text(display_, 28, 83,
                  "BYPASS REMOVED - ACKNOWLEDGE", 2, warning);
+        } else if (snapshot_.switching_fault == SwitchingFaultStatus::active) {
+            text(display_, 28, 83, "ACTIVE SWITCHING FAULT", 2, warning);
         } else if (!status_.has_acknowledged_status ||
                    status_.status == CommunicationStatus::unknown ||
                    status_.status == CommunicationStatus::stale ||
@@ -579,12 +582,20 @@ void TouchUi::draw() {
             snapshot_.fault == RecoveryFaultStatus::invalid_clock
                 ? "Invalid clock" : "Invalid schedule";
         snprintf(line, sizeof(line), "Recovery fault: %s", fault);
-        text(display_, 28, 230, line, 2,
+        text(display_, 28, 225, line, 2,
              snapshot_.fault == RecoveryFaultStatus::none ? white : warning);
+        const char* switching_fault =
+            !status_.has_acknowledged_status ? "Unknown" :
+            snapshot_.switching_fault == SwitchingFaultStatus::active
+                ? "Active" : "None";
+        snprintf(line, sizeof(line), "Switching fault: %s", switching_fault);
+        text(display_, 28, 250, line, 2,
+             snapshot_.switching_fault == SwitchingFaultStatus::active
+                 ? warning : white);
         snprintf(line, sizeof(line), "Clock: %s",
             !status_.has_acknowledged_status ? "Unknown" :
             snapshot_.clock_status == ClockDisplayStatus::trusted ? "Trusted" : "Untrusted");
-        text(display_, 28, 265, line);
+        text(display_, 28, 275, line);
         if (!status_.has_acknowledged_status) {
             snprintf(line, sizeof(line), "Next transition: Unknown");
         } else if (!snapshot_.next_transition.has_transition) {
@@ -598,10 +609,10 @@ void TouchUi::draw() {
         }
         text(display_, 28, 300, line);
         if (status_.status == CommunicationStatus::stale) {
-            text(display_, 28, 332, "Values above are last acknowledged, not current.", 2, warning);
+            text(display_, 28, 325, "Values above are last acknowledged, not current.", 2, warning);
         }
         if (snapshot_.override_type == ManualOverrideType::none) {
-            text(display_, 28, 357, "Manual override: None", 2, muted);
+            text(display_, 28, 350, "Manual override: None", 2, muted);
         } else {
             const CalendarClock& end = snapshot_.override_end;
             snprintf(line, sizeof(line),
@@ -609,7 +620,7 @@ void TouchUi::draw() {
                 snapshot_.override_mode == OverrideMode::force_on ? "ON" : "OFF",
                 end.year, end.month, end.day,
                 end.minute_of_day / 60, end.minute_of_day % 60);
-            text(display_, 28, 357, line, 2, warning);
+            text(display_, 28, 350, line, 2, warning);
         }
         button(display_, 25, 389, 240, 56, "SCHEDULE");
         button(display_, 280, 389, 240, 56, "SET CLOCK");
