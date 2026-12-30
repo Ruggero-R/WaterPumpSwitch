@@ -42,6 +42,7 @@ void testReconnectsWifiAndWaitsForAcknowledgedStatus() {
     fakeNetwork.response =
         "{\"v\":2,\"relay_command\":\"ON\","
         "\"fault\":\"PERSISTED_STATE_UNAVAILABLE\","
+        "\"switching_fault\":\"ACTIVE\","
         "\"pump_operation\":\"UNCONFIRMED\","
         "\"clock_status\":\"UNTRUSTED\",\"next_present\":false}";
     loop();
@@ -54,6 +55,9 @@ void testReconnectsWifiAndWaitsForAcknowledgedStatus() {
     TEST_ASSERT_NOT_EQUAL(
         std::string::npos,
         fakeNetwork.serial_output.find("Recovery fault: Persisted schedule unavailable"));
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fakeNetwork.serial_output.find("Switching fault: Active"));
 
     fakeNetwork.response =
         "{\"v\":2,\"relay_command\":\"ON\",\"fault\":\"NONE\","
@@ -290,6 +294,7 @@ void testExtendedStatusWithOverrideFitsReceiveFrame() {
     loop();
     fakeNetwork.response =
         "{\"v\":2,\"relay_command\":\"ON\",\"fault\":\"NONE\","
+        "\"switching_fault\":\"ACTIVE\","
         "\"pump_operation\":\"UNCONFIRMED\",\"clock_status\":\"TRUSTED\","
         "\"next_present\":true,\"next_year\":2026,\"next_month\":12,"
         "\"next_day\":28,\"next_weekday\":1,\"next_minute\":660,"
@@ -298,7 +303,9 @@ void testExtendedStatusWithOverrideFitsReceiveFrame() {
         "\"current_weekday\":1,\"current_minute\":600,"
         "\"override_type\":\"DURATION\",\"override_mode\":\"ON\","
         "\"override_year\":2026,\"override_month\":12,"
-        "\"override_day\":28,\"override_minute\":660}\n";
+        "\"override_day\":28,\"override_minute\":660,"
+        "\"bypass_status\":\"REMOVAL_PENDING_ACK\"}\n";
+    TEST_ASSERT_TRUE(fakeNetwork.response.size() > 512);
     loop();
     TEST_ASSERT_NOT_EQUAL(
         std::string::npos,

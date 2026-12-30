@@ -103,17 +103,23 @@ bool isScheduleActive(
     return false;
 }
 
-Decision makeDecision(DecisionStatus status, RelayCommand command) {
+Decision makeDecision(
+    DecisionStatus status,
+    RelayCommand command,
+    SwitchingFaultStatus switching_fault = SwitchingFaultStatus::none) {
     Decision decision = {
         status,
         command,
-        PumpOperationConfirmation::unconfirmed
+        PumpOperationConfirmation::unconfirmed,
+        switching_fault
     };
     return decision;
 }
 
-Decision failOff(DecisionStatus status) {
-    return makeDecision(status, RelayCommand::off);
+Decision failOff(
+    DecisionStatus status,
+    SwitchingFaultStatus switching_fault = SwitchingFaultStatus::none) {
+    return makeDecision(status, RelayCommand::off, switching_fault);
 }
 
 }
@@ -219,36 +225,55 @@ Decision evaluate(const DecisionContext& context) {
         context.bypass_status ==
             MaintenanceBypassStatus::removal_pending_ack) {
         return makeDecision(DecisionStatus::ready,
-                            context.last_relay_command);
+                            context.last_relay_command,
+                            context.switching_fault);
     }
 
     if (!context.persisted_state_available) {
-        return failOff(DecisionStatus::persisted_state_unavailable);
+        return failOff(
+            DecisionStatus::persisted_state_unavailable,
+            context.switching_fault);
     }
 
     if (context.clock.status != ClockStatus::valid) {
-        return failOff(DecisionStatus::clock_unavailable);
+        return failOff(DecisionStatus::clock_unavailable,
+                       context.switching_fault);
     }
 
     if (context.clock.weekday > 6 || context.clock.minute_of_day >= 1440) {
-        return failOff(DecisionStatus::invalid_clock);
+        return failOff(DecisionStatus::invalid_clock,
+                       context.switching_fault);
     }
 
     if (context.schedule.configured &&
         !isValidSchedule(context.schedule)) {
-        return failOff(DecisionStatus::invalid_persisted_schedule);
+        return failOff(DecisionStatus::invalid_persisted_schedule,
+                       context.switching_fault);
+    }
+
+    if (context.switching_fault == SwitchingFaultStatus::active) {
+        return makeDecision(
+            DecisionStatus::ready,
+            context.last_relay_command,
+            context.switching_fault);
     }
 
     if (context.override_mode == OverrideMode::force_off) {
-        return makeDecision(DecisionStatus::ready, RelayCommand::off);
+        return makeDecision(
+            DecisionStatus::ready, RelayCommand::off,
+            context.switching_fault);
     }
 
     if (context.override_mode == OverrideMode::force_on) {
-        return makeDecision(DecisionStatus::ready, RelayCommand::on);
+        return makeDecision(
+            DecisionStatus::ready, RelayCommand::on,
+            context.switching_fault);
     }
 
     if (!context.schedule.configured) {
-        return makeDecision(DecisionStatus::ready, RelayCommand::off);
+        return makeDecision(
+            DecisionStatus::ready, RelayCommand::off,
+            context.switching_fault);
     }
 
     return makeDecision(
@@ -258,7 +283,8 @@ Decision evaluate(const DecisionContext& context) {
             context.clock.weekday,
             context.clock.minute_of_day)
             ? RelayCommand::on
-            : RelayCommand::off);
+            : RelayCommand::off,
+        context.switching_fault);
 }
 
 bool parseStatusResponse(
@@ -423,6 +449,7 @@ bool parseStatusResponseV2(
     bool saw_override_day = false;
     bool saw_override_minute = false;
     bool saw_bypass_status = false;
+    bool saw_switching_fault = false;
     StatusSnapshot parsed = {
         RelayCommand::off,
         RecoveryFaultStatus::none,
@@ -670,6 +697,16 @@ bool parseStatusResponseV2(
                     return false;
                 }
                 saw_fault = true;
+            } else if (key == "switching_fault") {
+                if (saw_switching_fault ||
+                    (value != "NONE" && value != "ACTIVE")) {
+                    return false;
+                }
+                parsed.switching_fault =
+                    value == "ACTIVE"
+                        ? SwitchingFaultStatus::active
+                        : SwitchingFaultStatus::none;
+                saw_switching_fault = true;
             } else if (key == "pump_operation") {
                 if (saw_pump ||
                     (value != "UNCONFIRMED" &&

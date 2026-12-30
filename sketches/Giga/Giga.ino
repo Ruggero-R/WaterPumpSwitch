@@ -29,7 +29,7 @@ uint32_t reconnect_delay_ms = 0;
 uint32_t last_connection_response_ms = 0;
 uint8_t reconnect_failures = 0;
 CommunicationStatus displayed_status = CommunicationStatus::unknown;
-char response_frame[512];
+char response_frame[640];
 size_t response_length = 0;
 bool response_overflow = false;
 char serial_frame[257];
@@ -152,6 +152,16 @@ void printGigaStatus(CommunicationStatus status) {
         Serial.println("Invalid persisted schedule");
     } else {
         Serial.println("None");
+    }
+
+    Serial.print("Switching fault: ");
+    if (!giga_status.has_acknowledged_status) {
+        Serial.println("Unknown");
+    } else {
+        Serial.println(
+            giga_status_snapshot.switching_fault == SwitchingFaultStatus::active
+                ? "Active"
+                : "None");
     }
 
     Serial.print("Pump-operation confirmation: ");
@@ -450,6 +460,8 @@ void loop() {
                         snapshot.relay_command != giga_status_snapshot.relay_command ||
                         snapshot.bypass_status != giga_status_snapshot.bypass_status ||
                         snapshot.fault != giga_status_snapshot.fault ||
+                        snapshot.switching_fault !=
+                            giga_status_snapshot.switching_fault ||
                         snapshot.pump_operation != giga_status_snapshot.pump_operation ||
                         snapshot.clock_status != giga_status_snapshot.clock_status ||
                         snapshot.override_type != giga_status_snapshot.override_type ||

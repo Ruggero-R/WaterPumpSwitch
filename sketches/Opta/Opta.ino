@@ -27,6 +27,7 @@ RecoveryFaultStatus opta_recovery_fault =
     RecoveryFaultStatus::persisted_state_unavailable;
 PumpOperationConfirmation opta_pump_operation =
     PumpOperationConfirmation::unconfirmed;
+SwitchingFaultStatus opta_switching_fault = SwitchingFaultStatus::none;
 RetainedScheduleSlot retained_slots[2] = {};
 ScheduleState retained_schedule;
 CalendarClock confirmed_clock = {0, 0, 0, 0, 0};
@@ -873,7 +874,8 @@ void reevaluateConfirmedClock() {
          confirmed_clock.minute_of_day},
         manual_override.active ? manual_override.mode : OverrideMode::none,
         opta_bypass_status,
-        opta_relay_command
+        opta_relay_command,
+        opta_switching_fault
     });
     opta_relay_command = decision.command;
     if (decision.status == DecisionStatus::ready) {
@@ -910,7 +912,8 @@ bool manualOverrideAvailable() {
          confirmed_clock.minute_of_day},
         OverrideMode::none,
         opta_bypass_status,
-        opta_relay_command
+        opta_relay_command,
+        opta_switching_fault
     }).status == DecisionStatus::ready;
 }
 
@@ -987,7 +990,8 @@ bool applyManualOverride(
          confirmed_clock.minute_of_day},
         candidate.active ? candidate.mode : OverrideMode::none,
         opta_bypass_status,
-        opta_relay_command
+        opta_relay_command,
+        opta_switching_fault
     });
     if (decision.status != DecisionStatus::ready) {
         reason = RequestRejectionReason::override_unavailable;
@@ -1249,6 +1253,10 @@ void loop() {
                 } else if (request == "{\"v\":2,\"type\":\"get_status\"}") {
                     const char* relay =
                         opta_relay_command == RelayCommand::on ? "ON" : "OFF";
+                    const char* switching_fault =
+                        opta_switching_fault == SwitchingFaultStatus::active
+                            ? "ACTIVE"
+                            : "NONE";
                     const char* fault =
                         opta_recovery_fault ==
                                 RecoveryFaultStatus::persisted_state_unavailable
@@ -1274,17 +1282,19 @@ void loop() {
                             retained_schedule,
                             confirmed_clock);
                     }
-                    char response[512];
+                    char response[640];
                     snprintf(
                         response,
                         sizeof(response),
                         "{\"v\":2,\"relay_command\":\"%s\",\"fault\":\"%s\","
+                        "\"switching_fault\":\"%s\","
                         "\"pump_operation\":\"UNCONFIRMED\","
                         "\"clock_status\":\"%s\",\"next_present\":%s,"
                         "\"current_present\":%s,\"override_type\":\"%s\","
                         "\"override_mode\":\"%s\"",
                         relay,
                         fault,
+                        switching_fault,
                         clock_confirmed ? "TRUSTED" : "UNTRUSTED",
                         next.has_transition ? "true" : "false",
                         clock_confirmed ? "true" : "false",

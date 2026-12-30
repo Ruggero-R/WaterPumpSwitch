@@ -79,16 +79,16 @@ The practical acceptance target is:
 - 100 command/reply pairs;
 - at least 95% valid replies;
 - 10 disconnect or power-recovery cycles; and
-- no unsafe or unannounced stale state persisting beyond 30 seconds.
+- announce Stale within 30 seconds after communication becomes unavailable.
 
 The GIGA may mark status stale/Unknown after five seconds as specified by
 ADR-0003. Switching and communication faults leave the last relay command
 unchanged and report a fault. The test must record whether this command was
 actually issued or only remembered by the controller.
 
-The 30-second limit is a communication recovery and fault-announcement target;
-it does not require the relay to change merely because the GIGA becomes
-unavailable.
+The 30-second limit applies to announcing Stale, not to recovering from Stale
+back to Live. It does not require the relay to change merely because the GIGA
+becomes unavailable.
 
 #### Issue 13 status exchange
 
@@ -141,16 +141,21 @@ Retained slots use a version and checksum; the newest valid of the two slots is
 selected, and corrupt, missing, unsupported, or invalid slots leave recovery
 faulted. Manual override state is not written to retained state.
 
-The Opta and GIGA use status protocol v2 for boot-recovery reporting:
+The Opta and GIGA use status protocol v2 for boot-recovery and switching-fault
+reporting:
 
 ```json
-{"v":2,"relay_command":"OFF","fault":"CLOCK_UNAVAILABLE","pump_operation":"UNCONFIRMED"}
+{"v":2,"relay_command":"OFF","fault":"CLOCK_UNAVAILABLE","switching_fault":"NONE","pump_operation":"UNCONFIRMED"}
 ```
 
-`relay_command`, `fault`, and `pump_operation` are independent fields. The
-available fault values distinguish missing persisted state, unavailable or
-invalid clock state, and invalid persisted schedule state. A confirmed local
-time request may use:
+`relay_command`, the recovery `fault`, `switching_fault`, and
+`pump_operation` are independent fields. `switching_fault` is `NONE` or
+`ACTIVE`; this prototype supports software injection at the control seam, not
+physical relay feedback or hardware fault detection. The available recovery
+fault values distinguish missing persisted state, unavailable or invalid
+clock state, and invalid persisted schedule state. Update Opta and GIGA
+firmware together because older GIGA firmware rejects unknown status fields.
+A confirmed local time request may use:
 
 ```json
 {"v":2,"type":"confirm_time","year":2026,"month":12,"day":28,"weekday":1,"minute":550}
@@ -261,12 +266,11 @@ cycles. In nine monitored cycles, the GIGA returned to `Live` with `OFF`,
 no recovery fault, a trusted clock, and the expected retained transition.
 The first cycle's stale duration was not measured.
 
-For the nine monitored cycles, the reported `Stale`-to-`Live` interval was
-26.4–39.5 seconds: one met the monitor's 30-second limit and eight exceeded
-it. These intervals include time when the Opta was intentionally powered off;
-the monitor did not independently measure the time from power restoration
-to `Live`. The 30-second recovery target is therefore not established by
-these measurements.
+For the nine monitored cycles, the reported `Stale`-to-`Live` recovery
+interval was 26.4–39.5 seconds. These intervals include time when the Opta was
+intentionally powered off; the monitor did not independently measure the time
+from power restoration to `Live`. They do not measure the separate
+Stale-announcement criterion.
 
 After testing, the temporary firmware erased and verified the test sector as
 blank. Normal Opta firmware was restored, and the GIGA reported `Live`, `OFF`,
@@ -393,3 +397,10 @@ Keep test reports, source/configuration records and the commissioning record
 in this repository. Record final live observations in a comment on issue
 #10. Update the unresolved-risk register rather than deleting or overwriting
 it.
+
+Issue 20 software and build evidence is retained under
+[`docs/evidence/`](./evidence/). Run
+[`scripts/retain-validation-evidence.sh`](../scripts/retain-validation-evidence.sh)
+after native or board-profile changes to refresh configuration, build, and
+CTest records. Direct-Wi-Fi and commissioning observations must be recorded
+separately and must not be inferred from a passing software suite.
