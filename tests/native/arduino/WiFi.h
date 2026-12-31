@@ -12,6 +12,7 @@ const int WL_AP_FAILED = 9;
 struct FakeNetwork {
     uint32_t now_ms = 0;
     bool access_point_available = true;
+    bool wifi_auto_complete = true;
     int wifi_status = WL_DISCONNECTED;
     int wifi_attempts = 0;
     uint32_t wifi_begin_duration_ms = 0;
@@ -29,12 +30,6 @@ struct FakeNetwork {
     std::string response;
     std::string serial_output;
     std::string serial_input;
-    std::string configured_address;
-    std::string configured_netmask;
-    std::string configured_gateway;
-    bool access_point_started = false;
-    bool configured_before_access_point = false;
-    int access_point_result = WL_AP_LISTENING;
     bool server_started = false;
 };
 
@@ -76,6 +71,12 @@ private:
     std::string value_;
 };
 
+class IPAddress {
+public:
+    explicit IPAddress(const char* address) : value(address) {}
+    std::string value;
+};
+
 class FakeSerial {
 public:
     void begin(unsigned long) {}
@@ -94,15 +95,10 @@ public:
             fakeNetwork.last_stale_report_ms = fakeNetwork.now_ms;
         }
     }
+    void println(const IPAddress& value) { println(value.value.c_str()); }
 };
 
 extern FakeSerial Serial;
-
-class IPAddress {
-public:
-    explicit IPAddress(const char* address) : value(address) {}
-    std::string value;
-};
 
 class FakeWiFi {
 public:
@@ -116,21 +112,7 @@ public:
         return fakeNetwork.wifi_status;
     }
 
-    void config(const char* address, const char* netmask, const char* gateway) {
-        fakeNetwork.configured_address = address;
-        fakeNetwork.configured_netmask = netmask;
-        fakeNetwork.configured_gateway = gateway;
-    }
-
-    int beginAP(const char*, const char*) {
-        fakeNetwork.access_point_started = true;
-        fakeNetwork.configured_before_access_point =
-            !fakeNetwork.configured_address.empty();
-        if (fakeNetwork.access_point_result == WL_AP_LISTENING) {
-            fakeNetwork.wifi_status = WL_CONNECTED;
-        }
-        return fakeNetwork.access_point_result;
-    }
+    IPAddress localIP() const { return IPAddress("192.168.1.50"); }
 };
 
 extern FakeWiFi WiFi;

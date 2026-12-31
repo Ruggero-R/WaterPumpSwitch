@@ -1,11 +1,44 @@
 # WaterPumpSwitch development
 
-The Opta is the designated local control authority and direct-Wi-Fi TCP server.
-The GIGA is the Wi-Fi station and TCP client that polls Opta status once per second.
+The Opta is the designated local control authority and TCP server.
+For this router experiment, both boards join the same Wi-Fi network; the GIGA
+is the TCP client and polls Opta status once per second.
 The GIGA shows the Opta's acknowledged relay command on the Display Shield and
 over serial; stale or unknown status is not pump-operation confirmation. The
-Opta access point uses the static address `192.168.4.1` and TCP port `8080`. After a wireless
-disconnect the GIGA retries the Wi-Fi and TCP connections with bounded backoff.
+GIGA connects to `192.168.1.50` on TCP port `8080`; the router must reserve
+that address for the Opta. After a wireless disconnect both boards retry.
+This is a test of a router-based alternative to the provisional direct-Wi-Fi
+topology in ADR-0002, not a decision to replace it permanently.
+
+## Router experiment
+
+Use the router as a separate local network; internet or an ADSL connection is
+not required. Both boards need the same 2.4 GHz SSID and password in the local
+`arduino_secrets.h`. Leave DHCP enabled. The TCP control protocol does not
+authenticate clients, so do not expose this network to untrusted devices or
+the internet.
+
+1. With the pump and mains safely disconnected, upload the Opta sketch and
+   monitor its USB serial port at 115200 baud. It reports its DHCP address
+   when connected, or reports failed attempts and retries.
+2. In the router's DHCP settings, reserve `192.168.1.50` for the Opta. On
+   the Telecom Italia ADSL2+ Wi-Fi N Technicolor, the manual calls this
+   **Pre-assegnazione IP LAN**: select the connected Opta, set **Assegna IP**
+   to `192.168.1.50`, enable **Assegna**, and save. Check the actual dashboard
+   before changing settings; similar modem models may differ.
+3. Restart the Opta so it obtains the reserved address. Verify its serial
+   output says `192.168.1.50` before proceeding. The GIGA cannot connect
+   until the address matches. If another device uses that address, choose an
+   unused address in the router's subnet, reserve it, and change
+   `opta_address` in `libraries/WaterPumpControl/src/boards/NetworkConfig.h`
+   before building the GIGA.
+4. Upload the GIGA sketch and verify that it reports Live. Check router-loss
+   and restoration before measuring range; this experiment still requires
+   the documented soak, reply-rate and recovery tests.
+
+The router must allow communication between its Wi-Fi clients. The Opta
+continues evaluating local control while a connection attempt is in progress;
+router power loss makes the GIGA status stale, not a pump-operation reading.
 
 ## Touchscreen
 
@@ -221,8 +254,8 @@ The shared library keeps control decisions in
 [`control`](libraries/WaterPumpControl/src/control) and wire replies in
 [`protocol`](libraries/WaterPumpControl/src/protocol). The Opta owns the
 schedule and clock; its [retained storage module](sketches/Opta/RetainedStorage.h)
-handles flash records and legacy recovery. The Opta hosts the direct-Wi-Fi TCP
-server. The GIGA polls it once per second and sends schedule requests over the
+handles flash records and legacy recovery. The Opta hosts the TCP server.
+The GIGA polls it once per second and sends schedule requests over the
 same link. Losing the link does not stop the Opta's local schedule evaluation.
 Each decision exposes
 pump-operation confirmation separately from its relay command and remains

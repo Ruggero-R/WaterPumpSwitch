@@ -21,6 +21,10 @@ time_t fakeTime(time_t* result) {
 #include "../../sketches/Opta/Opta.ino"
 #undef time
 
+void runFakeWifiAttempt() {
+    attemptWifiConnection();
+}
+
 extern "C" void setUp(void) {}
 extern "C" void tearDown(void) {}
 
@@ -95,26 +99,57 @@ void resetOptaState() {
     request_overflow = false;
 }
 
-void testStartsAccessPointAtStaticAddress() {
+void testConnectsToRouterAndRetriesWithoutBlockingControl() {
     resetOptaState();
+    fakeNetwork.access_point_available = false;
+    fakeNetwork.wifi_auto_complete = false;
     setup();
 
-    TEST_ASSERT_EQUAL_STRING("192.168.4.1", fakeNetwork.configured_address.c_str());
-    TEST_ASSERT_EQUAL_STRING("255.255.255.0", fakeNetwork.configured_netmask.c_str());
-    TEST_ASSERT_EQUAL_STRING("192.168.4.1", fakeNetwork.configured_gateway.c_str());
-    TEST_ASSERT_TRUE(fakeNetwork.access_point_started);
-    TEST_ASSERT_TRUE(fakeNetwork.configured_before_access_point);
-    TEST_ASSERT_TRUE(fakeNetwork.server_started);
-
-    fakeNetwork = FakeNetwork();
-    fakeNetwork.access_point_result = WL_AP_FAILED;
-    setup();
+    retained_schedule = scheduleWithPeriod(1, 600, 602);
+    confirmed_clock = {2026, 12, 28, 1, 600};
+    trusted_clock = {true, 2026, 12, 28, 1, 599};
+    clock_confirmed = true;
+    tm local_time = {};
+    local_time.tm_year = 126;
+    local_time.tm_mon = 11;
+    local_time.tm_mday = 28;
+    local_time.tm_hour = 10;
+    local_time.tm_isdst = -1;
+    fake_rtc_time = mktime(&local_time);
+    loop();
+    TEST_ASSERT_EQUAL_INT(RelayCommand::on, opta_relay_command);
     TEST_ASSERT_FALSE(fakeNetwork.server_started);
+    TEST_ASSERT_EQUAL_INT(0, fakeNetwork.wifi_attempts);
+
+    runFakeWifiAttempt();
+    loop();
     TEST_ASSERT_NOT_EQUAL(
         std::string::npos,
-        fakeNetwork.serial_output.find("Failed to start Opta Wi-Fi access point"));
+        fakeNetwork.serial_output.find("Opta Wi-Fi connection failed; retrying"));
+    fakeNetwork.now_ms = 4999;
+    loop();
+    TEST_ASSERT_EQUAL_INT(1, fakeNetwork.wifi_attempts);
+    fakeNetwork.now_ms = 5000;
+    loop();
+    TEST_ASSERT_EQUAL_INT(1, fakeNetwork.wifi_attempts);
+    fakeNetwork.access_point_available = true;
+    runFakeWifiAttempt();
+    loop();
+    TEST_ASSERT_TRUE(fakeNetwork.server_started);
+    TEST_ASSERT_NOT_EQUAL(
+        std::string::npos,
+        fakeNetwork.serial_output.find("Opta Wi-Fi connected, IP: 192.168.1.50"));
 
-    fakeNetwork = FakeNetwork();
+    fakeNetwork.wifi_status = WL_DISCONNECTED;
+    loop();
+    TEST_ASSERT_FALSE(fakeNetwork.server_started);
+    runFakeWifiAttempt();
+    loop();
+    TEST_ASSERT_TRUE(fakeNetwork.server_started);
+}
+
+void testStatusServerHandlesFragmentedFramesAndIdleClients() {
+    resetOptaState();
     setup();
     fakeNetwork.now_ms = 100;
     fakeNetwork.force_disconnect_at_ms = 110;
@@ -831,7 +866,8 @@ void testScheduleReplacementPreparesInactiveSlotAndPreservesLegacyCopy() {
 
 int main() {
     UNITY_BEGIN();
-    RUN_TEST(testStartsAccessPointAtStaticAddress);
+    RUN_TEST(testConnectsToRouterAndRetriesWithoutBlockingControl);
+    RUN_TEST(testStatusServerHandlesFragmentedFramesAndIdleClients);
     RUN_TEST(testOwnerClockCorrectionReturnsAppliedOrRejected);
     RUN_TEST(testScheduleTracksRtcWithoutConnectedClient);
     RUN_TEST(testInjectedSwitchingFaultPreservesRelayCommandAndIsReported);

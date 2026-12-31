@@ -27,7 +27,7 @@ void testReconnectsWifiAndWaitsForAcknowledgedStatus() {
         fakeNetwork.serial_output.find("Next schedule transition: Unknown"));
     fakeNetwork.now_ms = 1000;
     loop();
-    TEST_ASSERT_EQUAL_STRING("192.168.4.1", fakeNetwork.tcp_address.c_str());
+    TEST_ASSERT_EQUAL_STRING("192.168.1.50", fakeNetwork.tcp_address.c_str());
     TEST_ASSERT_EQUAL_UINT32(25, fakeNetwork.socket_timeout_ms);
     fakeNetwork.response =
         std::string(257, 'x') +
