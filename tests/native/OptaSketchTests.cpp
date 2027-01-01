@@ -3,6 +3,7 @@
 #include <ctime>
 
 #include "WiFi.h"
+#include "WiFiUdp.h"
 #include "../../sketches/Opta/RetainedStorageDetail.h"
 
 FakeNetwork fakeNetwork;
@@ -862,6 +863,31 @@ void testScheduleReplacementPreparesInactiveSlotAndPreservesLegacyCopy() {
     TEST_ASSERT_EQUAL_UINT32(6, replacement.sequence);
 }
 
+void testAnnouncesBroadcastOnlyWhileConnectedAndReopensAfterEachWifiAttempt() {
+    fakeNetwork = FakeNetwork();
+    announce_open = false;
+
+    announceOpta();
+    TEST_ASSERT_EQUAL_INT(0, fakeNetwork.udp_sent_count);
+    TEST_ASSERT_EQUAL_INT(0, fakeNetwork.udp_begins);
+
+    fakeNetwork.wifi_status = WL_CONNECTED;
+    announceOpta();
+    announceOpta();
+    TEST_ASSERT_EQUAL_INT(2, fakeNetwork.udp_sent_count);
+    TEST_ASSERT_EQUAL_INT(1, fakeNetwork.udp_begins);
+    TEST_ASSERT_EQUAL_STRING("255.255.255.255", fakeNetwork.udp_sent_address.c_str());
+    TEST_ASSERT_EQUAL_UINT16(8081, fakeNetwork.udp_sent_port);
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"v\":2,\"type\":\"opta_announce\"}",
+        fakeNetwork.udp_sent_payload.c_str());
+
+    attemptWifiConnection();
+    TEST_ASSERT_EQUAL_INT(1, fakeNetwork.udp_stops);
+    announceOpta();
+    TEST_ASSERT_EQUAL_INT(2, fakeNetwork.udp_begins);
+}
+
 }
 
 int main() {
@@ -884,5 +910,6 @@ int main() {
     RUN_TEST(testUserButtonLongPressActivatesAndReleasePendingAcknowledgement);
     RUN_TEST(testMaintenanceBypassRequiresRemovalAcknowledgement);
     RUN_TEST(testScheduleReplacementPreparesInactiveSlotAndPreservesLegacyCopy);
+    RUN_TEST(testAnnouncesBroadcastOnlyWhileConnectedAndReopensAfterEachWifiAttempt);
     return UNITY_END();
 }

@@ -2,12 +2,18 @@
 
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <string>
 
 const int WL_CONNECTED = 3;
 const int WL_DISCONNECTED = 6;
 const int WL_AP_LISTENING = 7;
 const int WL_AP_FAILED = 9;
+
+struct FakeUdpPacket {
+    std::string from;
+    std::string payload;
+};
 
 struct FakeNetwork {
     uint32_t now_ms = 0;
@@ -31,6 +37,14 @@ struct FakeNetwork {
     std::string serial_output;
     std::string serial_input;
     bool server_started = false;
+    bool udp_open = false;
+    int udp_begins = 0;
+    int udp_stops = 0;
+    int udp_sent_count = 0;
+    uint16_t udp_sent_port = 0;
+    std::string udp_sent_address;
+    std::string udp_sent_payload;
+    std::deque<FakeUdpPacket> udp_incoming;
 };
 
 extern FakeNetwork fakeNetwork;
@@ -73,7 +87,13 @@ private:
 
 class IPAddress {
 public:
+    IPAddress() : value("0.0.0.0") {}
     explicit IPAddress(const char* address) : value(address) {}
+    IPAddress(uint8_t a, uint8_t b, uint8_t c, uint8_t d)
+        : value(std::to_string(a) + "." + std::to_string(b) + "." +
+                std::to_string(c) + "." + std::to_string(d)) {}
+    bool operator==(const IPAddress& other) const { return value == other.value; }
+    bool operator!=(const IPAddress& other) const { return value != other.value; }
     std::string value;
 };
 

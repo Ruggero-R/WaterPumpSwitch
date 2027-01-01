@@ -5,6 +5,7 @@
 
 #include <WiFi.h>
 #include <WiFiClient.h>
+#include <WiFiUdp.h>
 #include <cstdio>
 #include <cstring>
 #include "TouchUi.h"
@@ -17,7 +18,10 @@ const uint32_t poll_interval_ms = 1000;
 const uint32_t socket_timeout_ms = 25;
 const char status_request[] = "{\"v\":2,\"type\":\"get_status\"}\n";
 
-IPAddress opta_address(network::opta_address);
+IPAddress opta_address;
+bool opta_discovered = false;
+WiFiUDP discovery_udp;
+bool discovery_open = false;
 WiFiClient status_client;
 GigaStatusState giga_status;
 uint32_t last_poll_ms = 0;
@@ -251,6 +255,48 @@ void scheduleReconnect(uint32_t now_ms) {
     reconnect_delay_ms = reconnectBackoffMs(reconnect_failures);
 }
 
+void receiveOptaAnnounce() {
+    if (WiFi.status() != WL_CONNECTED) {
+        if (discovery_open) {
+            discovery_udp.stop();
+            discovery_open = false;
+        }
+        return;
+    }
+    if (!discovery_open) {
+        discovery_open = discovery_udp.begin(network::discovery_port) != 0;
+        if (!discovery_open) {
+            discovery_udp.stop();
+            return;
+        }
+    }
+
+    // Drain while connected too; the cap bounds work per loop and a lost announce is repeated in 2 s.
+    const int announce_length = sizeof(network::opta_announce) - 1;
+    char packet[sizeof(network::opta_announce)];
+    for (int i = 0; i < 4; ++i) {
+        const int size = discovery_udp.parsePacket();
+        if (size <= 0) {
+            break;
+        }
+        // shortcut: unauthenticated and spoofable, fine on the isolated network; sign announces before any shared network
+        if (size != announce_length ||
+            discovery_udp.read(packet, sizeof(packet)) != announce_length ||
+            memcmp(packet, network::opta_announce, announce_length) != 0) {
+            continue;
+        }
+        const IPAddress from = discovery_udp.remoteIP();
+        if (!opta_discovered || from != opta_address) {
+            opta_address = from;
+            opta_discovered = true;
+            reconnect_failures = 0;
+            reconnect_delay_ms = 0;
+            Serial.print("Opta discovered at ");
+            Serial.println(from);
+        }
+    }
+}
+
 void reconnectGiga(uint32_t now_ms) {
     if (now_ms - last_reconnect_ms < reconnect_delay_ms) {
         return;
@@ -258,10 +304,13 @@ void reconnectGiga(uint32_t now_ms) {
 
     if (WiFi.status() != WL_CONNECTED) {
         status_client.stop();
-        WiFi.begin(SECRET_SSID, SECRET_PASS);
+        WiFi.begin(MODEM_SSID, MODEM_PASS);
     }
 
     if (WiFi.status() == WL_CONNECTED) {
+        if (!opta_discovered) {
+            return;
+        }
         response_length = 0;
         response_overflow = false;
         status_client.connect(opta_address, network::status_port);
@@ -281,7 +330,7 @@ void setup() {
     touch_ui.begin();
     printGigaStatus(CommunicationStatus::unknown);
     status_client.setSocketTimeout(socket_timeout_ms);
-    WiFi.begin(SECRET_SSID, SECRET_PASS);
+    WiFi.begin(MODEM_SSID, MODEM_PASS);
 }
 
 void loop() {
@@ -350,6 +399,7 @@ void loop() {
         printGigaStatus(status);
     }
 
+    receiveOptaAnnounce();
     if (!status_client.connected()) {
         if (status != CommunicationStatus::live) {
             reconnectGiga(now_ms);

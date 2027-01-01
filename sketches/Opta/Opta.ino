@@ -9,6 +9,7 @@
 #include <WiFi.h>
 #include <WiFiClient.h>
 #include <WiFiServer.h>
+#include <WiFiUdp.h>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -27,6 +28,8 @@ const int wifi_worker_failed = -3;
 
 WiFiServer status_server(network::status_port);
 WiFiClient status_client;
+WiFiUDP announce_udp;
+bool announce_open = false;
 rtos::Thread wifi_thread(osPriorityNormal, 8192);
 rtos::EventFlags wifi_events;
 std::atomic<int> wifi_attempt_result(wifi_attempt_idle);
@@ -55,13 +58,46 @@ size_t request_length = 0;
 bool request_overflow = false;
 uint32_t ui_request_id = 0;
 
+void closeAnnounceSocket() {
+    announce_udp.stop();
+    announce_open = false;
+}
+
+// Runs only on the Wi-Fi worker thread: endPacket() can block for up to 1 s.
+void announceOpta() {
+    if (WiFi.status() != WL_CONNECTED) {
+        return;
+    }
+    if (!announce_open) {
+        announce_open = announce_udp.begin(0) != 0;
+        if (!announce_open) {
+            closeAnnounceSocket();
+            return;
+        }
+    }
+    // shortcut: limited broadcast only reaches the local subnet; use the subnet broadcast if a router drops it
+    announce_udp.beginPacket(IPAddress(255, 255, 255, 255), network::discovery_port);
+    announce_udp.write(
+        reinterpret_cast<const uint8_t*>(network::opta_announce),
+        sizeof(network::opta_announce) - 1);
+    announce_udp.endPacket();
+}
+
 void attemptWifiConnection() {
-    wifi_attempt_result.store(WiFi.begin(SECRET_SSID, SECRET_PASS));
+    if (announce_open) {
+        closeAnnounceSocket();
+    }
+    wifi_attempt_result.store(WiFi.begin(MODEM_SSID, MODEM_PASS));
 }
 
 void wifiConnectionWorker() {
     while (true) {
-        if (wifi_events.wait_any(1) & 0x80000000U) {
+        const uint32_t flags = wifi_events.wait_any(1, network::announce_interval_ms);
+        if (flags == osFlagsErrorTimeout) {
+            announceOpta();
+            continue;
+        }
+        if (flags & 0x80000000U) {
             wifi_attempt_result.store(wifi_worker_failed);
             return;
         }

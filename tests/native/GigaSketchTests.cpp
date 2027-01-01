@@ -1,6 +1,7 @@
 #include <unity.h>
 
 #include "WiFi.h"
+#include "WiFiUdp.h"
 #include "Arduino_GigaDisplay_GFX.h"
 
 FakeNetwork fakeNetwork;
@@ -9,13 +10,68 @@ FakeWiFi WiFi;
 
 #include "../../sketches/Giga/Giga.ino"
 
-extern "C" void setUp(void) {}
+extern "C" void setUp(void) {
+    fakeNetwork = FakeNetwork();
+    opta_discovered = false;
+    discovery_open = false;
+}
 extern "C" void tearDown(void) {}
 
 namespace {
 
+void announceOpta(const char* from, const char* payload = network::opta_announce) {
+    fakeNetwork.udp_incoming.push_back({from, payload});
+}
+
+void testConnectsToTheAnnouncedOptaAddressOnly() {
+    setup();
+    fakeNetwork.now_ms = 1000;
+    loop();
+    TEST_ASSERT_EQUAL_INT(0, fakeNetwork.tcp_attempts);
+    TEST_ASSERT_TRUE(fakeNetwork.udp_open);
+
+    announceOpta("192.168.1.3", "{\"v\":2,\"type\":\"opta_announce\"}\n");
+    announceOpta("192.168.1.9", "{\"v\":2,\"type\":\"opta_announce\",\"x\":1}");
+    announceOpta("192.168.1.8", "{\"v\":2,\"type\":\"other\"}");
+    loop();
+    TEST_ASSERT_EQUAL_INT(0, fakeNetwork.tcp_attempts);
+
+    announceOpta("192.168.1.3");
+    loop();
+    TEST_ASSERT_EQUAL_STRING("192.168.1.3", fakeNetwork.tcp_address.c_str());
+}
+
+void testRediscoversMovedOptaAfterConnectionLoss() {
+    setup();
+    announceOpta("192.168.1.3");
+    fakeNetwork.now_ms = 1000;
+    loop();
+    TEST_ASSERT_TRUE(fakeNetwork.tcp_connected);
+
+    announceOpta("192.168.1.7");
+    loop();
+    TEST_ASSERT_EQUAL_STRING("192.168.1.3", fakeNetwork.tcp_address.c_str());
+    TEST_ASSERT_EQUAL_INT(1, fakeNetwork.tcp_attempts);
+
+    fakeNetwork.tcp_connected = false;
+    fakeNetwork.access_point_available = false;
+    fakeNetwork.wifi_status = WL_DISCONNECTED;
+    fakeNetwork.now_ms = 6000;
+    loop();
+    TEST_ASSERT_FALSE(fakeNetwork.udp_open);
+
+    fakeNetwork.access_point_available = true;
+    fakeNetwork.now_ms = 20000;
+    loop();
+    TEST_ASSERT_EQUAL_STRING("192.168.1.7", fakeNetwork.tcp_address.c_str());
+    TEST_ASSERT_TRUE(fakeNetwork.tcp_connected);
+    loop();
+    TEST_ASSERT_TRUE(fakeNetwork.udp_open);
+}
+
 void testReconnectsWifiAndWaitsForAcknowledgedStatus() {
     setup();
+    announceOpta("192.168.1.3");
     TEST_ASSERT_NOT_EQUAL(
         std::string::npos,
         fakeNetwork.serial_output.find("Recovery fault: Unknown"));
@@ -27,7 +83,7 @@ void testReconnectsWifiAndWaitsForAcknowledgedStatus() {
         fakeNetwork.serial_output.find("Next schedule transition: Unknown"));
     fakeNetwork.now_ms = 1000;
     loop();
-    TEST_ASSERT_EQUAL_STRING("192.168.1.50", fakeNetwork.tcp_address.c_str());
+    TEST_ASSERT_EQUAL_STRING("192.168.1.3", fakeNetwork.tcp_address.c_str());
     TEST_ASSERT_EQUAL_UINT32(25, fakeNetwork.socket_timeout_ms);
     fakeNetwork.response =
         std::string(257, 'x') +
@@ -355,6 +411,8 @@ void testTouchDayReadRequiresMatchingEnvelopeOnTheSocket() {
 
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(testConnectsToTheAnnouncedOptaAddressOnly);
+    RUN_TEST(testRediscoversMovedOptaAfterConnectionLoss);
     RUN_TEST(testReconnectsWifiAndWaitsForAcknowledgedStatus);
     RUN_TEST(testOwnerCanSendConfirmedTimeThroughGiga);
     RUN_TEST(testOwnerCanEditScheduleAndSeeOptaAcknowledgement);
