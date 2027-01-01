@@ -1,3 +1,3 @@
 #pragma once
-#define SECRET_SSID "test"
-#define SECRET_PASS "test"
+#define MODEM_SSID "test"
+#define MODEM_PASS "test"

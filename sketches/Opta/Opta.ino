@@ -9,6 +9,8 @@
 #include <WiFi.h>
 #include <WiFiClient.h>
 #include <WiFiServer.h>
+#include <WiFiUdp.h>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -19,9 +21,21 @@ using namespace water_pump;
 namespace {
 
 const uint32_t client_idle_timeout_ms = 5000;
+const uint32_t wifi_retry_delay_ms = 5000;
+const int wifi_attempt_idle = -1;
+const int wifi_attempt_pending = -2;
+const int wifi_worker_failed = -3;
 
 WiFiServer status_server(network::status_port);
 WiFiClient status_client;
+WiFiUDP announce_udp;
+bool announce_open = false;
+rtos::Thread wifi_thread(osPriorityNormal, 8192);
+rtos::EventFlags wifi_events;
+std::atomic<int> wifi_attempt_result(wifi_attempt_idle);
+bool wifi_thread_started = false;
+bool server_started = false;
+uint32_t last_wifi_failure_ms = 0;
 RelayCommand opta_relay_command = RelayCommand::off;
 RecoveryFaultStatus opta_recovery_fault =
     RecoveryFaultStatus::persisted_state_unavailable;
@@ -43,6 +57,101 @@ char request_frame[384];
 size_t request_length = 0;
 bool request_overflow = false;
 uint32_t ui_request_id = 0;
+
+void closeAnnounceSocket() {
+    announce_udp.stop();
+    announce_open = false;
+}
+
+// Runs only on the Wi-Fi worker thread: endPacket() can block for up to 1 s.
+void announceOpta() {
+    if (WiFi.status() != WL_CONNECTED) {
+        return;
+    }
+    if (!announce_open) {
+        announce_open = announce_udp.begin(0) != 0;
+        if (!announce_open) {
+            closeAnnounceSocket();
+            return;
+        }
+    }
+    // shortcut: limited broadcast only reaches the local subnet; use the subnet broadcast if a router drops it
+    announce_udp.beginPacket(IPAddress(255, 255, 255, 255), network::discovery_port);
+    announce_udp.write(
+        reinterpret_cast<const uint8_t*>(network::opta_announce),
+        sizeof(network::opta_announce) - 1);
+    announce_udp.endPacket();
+}
+
+void attemptWifiConnection() {
+    if (announce_open) {
+        closeAnnounceSocket();
+    }
+    wifi_attempt_result.store(WiFi.begin(MODEM_SSID, MODEM_PASS));
+}
+
+void wifiConnectionWorker() {
+    while (true) {
+        const uint32_t flags = wifi_events.wait_any(1, network::announce_interval_ms);
+        if (flags == osFlagsErrorTimeout) {
+            announceOpta();
+            continue;
+        }
+        if (flags & 0x80000000U) {
+            wifi_attempt_result.store(wifi_worker_failed);
+            return;
+        }
+        attemptWifiConnection();
+    }
+}
+
+void startWifiAttempt() {
+    wifi_attempt_result.store(wifi_attempt_pending);
+    if (wifi_events.set(1) & 0x80000000U) {
+        Serial.println("Failed to signal Opta Wi-Fi connection worker");
+        wifi_attempt_result.store(wifi_attempt_idle);
+        wifi_thread_started = false;
+    }
+}
+
+bool maintainWifiConnection() {
+    if (!wifi_thread_started) {
+        return false;
+    }
+
+    const int result = wifi_attempt_result.load();
+    if (result == wifi_attempt_pending) {
+        return false;
+    }
+    if (result == wifi_worker_failed) {
+        Serial.println("Opta Wi-Fi connection worker failed");
+        wifi_thread_started = false;
+        return false;
+    }
+    if (result != wifi_attempt_idle) {
+        wifi_attempt_result.store(wifi_attempt_idle);
+        if (result == WL_CONNECTED) {
+            status_server.begin();
+            server_started = true;
+            Serial.print("Opta Wi-Fi connected, IP: ");
+            Serial.println(WiFi.localIP());
+        } else {
+            last_wifi_failure_ms = millis();
+            Serial.println("Opta Wi-Fi connection failed; retrying");
+        }
+    }
+    if (server_started && WiFi.status() != WL_CONNECTED) {
+        status_client.stop();
+        status_server.end();
+        server_started = false;
+        last_wifi_failure_ms = millis() - wifi_retry_delay_ms;
+        Serial.println("Opta Wi-Fi disconnected; retrying");
+    }
+    if (!server_started && millis() - last_wifi_failure_ms >= wifi_retry_delay_ms) {
+        startWifiAttempt();
+    }
+    return server_started;
+}
 
 bool unwrapUiRequest(JsonCursor& json, uint32_t& id) {
     if (!json.take(',') || !json.stringEquals("id") ||
@@ -897,12 +1006,14 @@ void setup() {
     opta_relay_command = RelayCommand::off;
     clock_confirmed = false;
     refreshClockFromRtc();
-    WiFi.config(network::opta_address, network::opta_netmask, network::opta_address);
-    if (WiFi.beginAP(SECRET_SSID, SECRET_PASS) != WL_AP_LISTENING) {
-        Serial.println("Failed to start Opta Wi-Fi access point");
+    wifi_attempt_result.store(wifi_attempt_idle);
+    server_started = false;
+    wifi_thread_started = wifi_thread.start(mbed::callback(wifiConnectionWorker)) == osOK;
+    if (!wifi_thread_started) {
+        Serial.println("Failed to start Opta Wi-Fi connection worker");
         return;
     }
-    status_server.begin();
+    startWifiAttempt();
 }
 
 void refreshMaintenanceBypassButton(bool pressed, uint32_t now_ms) {
@@ -930,6 +1041,9 @@ void loop() {
         digitalRead(BTN_USER) == LOW, millis());
 #endif
     refreshClockFromRtc();
+    if (!maintainWifiConnection()) {
+        return;
+    }
     if (!status_client.connected()) {
         status_client = status_server.accept();
         if (!status_client.connected()) {

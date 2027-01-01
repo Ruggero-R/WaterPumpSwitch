@@ -1,11 +1,41 @@
 # WaterPumpSwitch development
 
-The Opta is the designated local control authority and direct-Wi-Fi TCP server.
-The GIGA is the Wi-Fi station and TCP client that polls Opta status once per second.
+The Opta is the designated local control authority and TCP server.
+Both boards join the house modem's Wi-Fi network; the GIGA
+is the TCP client and polls Opta status once per second.
 The GIGA shows the Opta's acknowledged relay command on the Display Shield and
 over serial; stale or unknown status is not pump-operation confirmation. The
-Opta access point uses the static address `192.168.4.1` and TCP port `8080`. After a wireless
-disconnect the GIGA retries the Wi-Fi and TCP connections with bounded backoff.
+GIGA discovers the Opta from its UDP announcement and connects to it on TCP
+port `8080`. After a wireless disconnect both boards retry.
+Router-based connectivity replaces the direct-Wi-Fi topology because the
+Opta's own access point had insufficient range; see
+[ADR 0005](docs/adr/0005-router-connectivity-and-opta-discovery.md).
+
+## Router setup
+
+Use the router as a separate local network; internet or an ADSL connection is
+not required. Both boards need the same 2.4 GHz SSID and password in the local
+`arduino_secrets.h`. Leave DHCP enabled. The TCP control protocol does not
+authenticate clients, so do not expose this network to untrusted devices or
+the internet.
+
+1. With the pump and mains safely disconnected, upload the Opta sketch and
+   monitor its USB serial port at 115200 baud. It reports its DHCP address
+   when connected, or reports failed attempts and retries.
+2. Upload the GIGA sketch. It prints `Opta discovered at <address>` when it
+   hears the Opta's announcement, then connects and reports Live. No DHCP
+   reservation or fixed address is needed, so an Opta address change after a
+   router restart is picked up automatically.
+3. Check router-loss and restoration before measuring range; connectivity
+   still requires the documented soak, reply-rate and recovery tests.
+
+The Opta broadcasts a small UDP announcement (port 8081) every 2 s from its
+Wi-Fi worker thread, never from the control loop. Anyone on the network can
+forge it, like the unauthenticated TCP protocol, so the same isolated-network
+rule applies. The router must allow communication between its Wi-Fi clients,
+including broadcasts; if the GIGA never prints `Opta discovered`, check the
+router for client isolation. The Opta continues evaluating local control
+while a connection attempt is in progress; router power loss makes the GIGA status stale, not a pump-operation reading.
 
 ## Touchscreen
 
@@ -167,7 +197,8 @@ Do not treat the sketches as a working pump controller.
    Open this folder in VS Code and use its integrated terminal, or use a
    regular terminal. No container or editor extension is required.
 3. Copy `arduino_secrets.h.example` to the ignored `arduino_secrets.h` in the
-   repository root and replace its placeholders. Both sketches use this file;
+   repository root and replace its placeholders (`MODEM_SSID` and
+   `MODEM_PASS`, the modem's Wi-Fi credentials). Both sketches use this file;
    builds fail if it is missing. Never commit the local header or credentials.
 4. Compile each sketch using its profile as shown below. The first profile
    build downloads its pinned core and tools, so it needs an internet connection
@@ -221,8 +252,8 @@ The shared library keeps control decisions in
 [`control`](libraries/WaterPumpControl/src/control) and wire replies in
 [`protocol`](libraries/WaterPumpControl/src/protocol). The Opta owns the
 schedule and clock; its [retained storage module](sketches/Opta/RetainedStorage.h)
-handles flash records and legacy recovery. The Opta hosts the direct-Wi-Fi TCP
-server. The GIGA polls it once per second and sends schedule requests over the
+handles flash records and legacy recovery. The Opta hosts the TCP server.
+The GIGA polls it once per second and sends schedule requests over the
 same link. Losing the link does not stop the Opta's local schedule evaluation.
 Each decision exposes
 pump-operation confirmation separately from its relay command and remains
