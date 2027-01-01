@@ -134,6 +134,32 @@ return to Live automatically. This restart test did not verify physical relay
 or pump operation, a full power cycle, the eight-hour soak, or the remaining
 integration acceptance targets.
 
+#### Router connectivity and Opta discovery
+
+Both boards join the house modem as DHCP Wi-Fi clients and the GIGA discovers
+the Opta from its UDP announcement (port `8081`, every 2 s) before connecting
+to TCP port `8080`; see [ADR 0005](./adr/0005-router-connectivity-and-opta-discovery.md).
+Native tests cover the Opta announcement, the GIGA connecting only after a
+matching announcement, ignored malformed announcements, and rediscovery at a
+new address after Stale.
+
+On isolated boards with the pump disconnected:
+
+- The GIGA discovered the Opta and reported Live, so the modem passes
+  broadcasts between its Wi-Fi clients.
+- Power-cycling the modem made the GIGA Stale. The Opta rejoined at a
+  different address and the GIGA discovered it and returned to Live without
+  reflashing. The GIGA went Live about 30 s after the Opta rejoined, probably
+  its own Wi-Fi retry backoff.
+- Rebooting the GIGA alone rediscovered the Opta.
+- A one-hour passive soak showed 61 Live status lines, no Opta Wi-Fi
+  disconnects, and one 2.4 s Stale event that recovered without
+  rediscovery. The 16:00 schedule change reached the GIGA while it stayed Live.
+
+Not yet verified: the eight-hour soak, the Opta's control-loop timing while an
+announcement is in flight, physical relay or pump operation, and GIGA
+behavior when the modem drops broadcasts or isolates clients.
+
 ### Issue 14 trusted retained-schedule recovery
 
 The Opta boot path starts OFF and restores only a valid retained schedule slot.

@@ -34,3 +34,8 @@ A relay command is not confirmation that the pump is operating.
 **Pump-operation confirmation**:
 Independent evidence that the **recirculation pump** is operating. It is
 not established by a relay command alone.
+
+**Opta announcement**:
+A periodic broadcast from the Opta that tells the GIGA where to find it on
+the network. It does not report or confirm the **relay command** or pump
+operation.

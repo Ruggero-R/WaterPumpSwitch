@@ -1,16 +1,17 @@
 # WaterPumpSwitch development
 
 The Opta is the designated local control authority and TCP server.
-For this router experiment, both boards join the same Wi-Fi network; the GIGA
+Both boards join the house modem's Wi-Fi network; the GIGA
 is the TCP client and polls Opta status once per second.
 The GIGA shows the Opta's acknowledged relay command on the Display Shield and
 over serial; stale or unknown status is not pump-operation confirmation. The
 GIGA discovers the Opta from its UDP announcement and connects to it on TCP
 port `8080`. After a wireless disconnect both boards retry.
-This is a test of a router-based alternative to the provisional direct-Wi-Fi
-topology in ADR-0002, not a decision to replace it permanently.
+Router-based connectivity replaces the direct-Wi-Fi topology because the
+Opta's own access point had insufficient range; see
+[ADR 0005](docs/adr/0005-router-connectivity-and-opta-discovery.md).
 
-## Router experiment
+## Router setup
 
 Use the router as a separate local network; internet or an ADSL connection is
 not required. Both boards need the same 2.4 GHz SSID and password in the local
@@ -25,7 +26,7 @@ the internet.
    hears the Opta's announcement, then connects and reports Live. No DHCP
    reservation or fixed address is needed, so an Opta address change after a
    router restart is picked up automatically.
-3. Check router-loss and restoration before measuring range; this experiment
+3. Check router-loss and restoration before measuring range; connectivity
    still requires the documented soak, reply-rate and recovery tests.
 
 The Opta broadcasts a small UDP announcement (port 8081) every 2 s from its
@@ -196,7 +197,8 @@ Do not treat the sketches as a working pump controller.
    Open this folder in VS Code and use its integrated terminal, or use a
    regular terminal. No container or editor extension is required.
 3. Copy `arduino_secrets.h.example` to the ignored `arduino_secrets.h` in the
-   repository root and replace its placeholders. Both sketches use this file;
+   repository root and replace its placeholders (`MODEM_SSID` and
+   `MODEM_PASS`, the modem's Wi-Fi credentials). Both sketches use this file;
    builds fail if it is missing. Never commit the local header or credentials.
 4. Compile each sketch using its profile as shown below. The first profile
    build downloads its pinned core and tools, so it needs an internet connection
